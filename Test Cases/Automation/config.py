@@ -32,7 +32,10 @@ MIN_SAMPLES = 1                     # 判定"收到数据"的最小样本数
 #TARGET_IDENTITY = "EB2F"  #OBM5000
 #TARGET_IDENTITY = "1D0E"  #rehArm
 #TARGET_IDENTITY = "854A"  #Cerelax Pro
-TARGET_IDENTITY = "851C"  #Cerelax Pro
+#TARGET_IDENTITY = "851C"  #Cerelax Pro
+# TARGET_IDENTITY = "8517"  #Cerelax Pro
+# TARGET_IDENTITY = "A2A2"  #gForceUltra
+TARGET_IDENTITY = "9AA7"  #gForceMax
 
 # ---- 设备列表（支持多台）----
 # 注意：所有目标设备 identity 必须在此列表中，否则 common.py 启动时报错。
@@ -160,6 +163,11 @@ DEVICES = [
         "identity": "851C"
     },
     {
+        "name_prefix": "Cerelax-Pro",
+        "mac": "BC:93:2A:3F:85:17",
+        "identity": "8517"
+    },
+    {
         "name_prefix": "Cerelax",
         "mac": "BC:93:2A:3F:85:4A",
         "identity": "854A"
@@ -176,8 +184,13 @@ DEVICES = [
     },
     {
         "name_prefix": "gForceMax",
-        "mac": "BC:93:2A:3F:9A:9B",           
+        "mac": "BC:93:2A:3F:9A:9B",
         "identity": "9A9B",
+    },
+    {
+        "name_prefix": "gForceMax",
+        "mac": "BC:93:2A:3F:9A:A7",
+        "identity": "9AA7",
     },
     {
         "name_prefix": "OYFM7020",
