@@ -1,0 +1,19 @@
+﻿文件,用例ID,状态
+11_角度API,ANGLE-FUNC-001,通过
+11_角度API,ANGLE-FUNC-002,通过
+11_角度API,ANGLE-FUNC-003,通过
+11_角度API,ANGLE-FUNC-004,通过
+11_角度API,ANGLE-FUNC-005,通过
+11_角度API,ANGLE-FUNC-006,待执行
+11_角度API,ANGLE-FUNC-007,通过
+11_角度API,ANGLE-FUNC-008,通过
+11_角度API,ANGLE-BND-001,通过
+11_角度API,ANGLE-BND-002,通过
+12_磁力计API,MAG-FUNC-001,通过
+12_磁力计API,MAG-FUNC-002,通过
+12_磁力计API,MAG-FUNC-003,通过（2026-11-03 实跑，设备 1D0E：162 样本 / 54 批，getDataType=NTF_MAG）
+12_磁力计API,MAG-FUNC-004,通过（2026-11-03 实跑，设备 1D0E：channelCount=3、sampleRate=10.0、isDataValid=True）
+12_磁力计API,MAG-FUNC-005,通过（2026-11-03 实跑，设备 1D0E：三轴可访问、访问器一致、sampleIndex 单调）
+12_磁力计API,MAG-FUNC-006,通过（2026-11-03 实跑，设备 1D0E）
+12_磁力计API,MAG-BND-001,通过（2026-11-03 实跑，设备 1D0E：OFF 后磁力计无新增样本；「只停磁力计」记 SKIP）
+12_磁力计API,MAG-BND-002,通过（2026-11-03 实跑，设备 1D0E）
