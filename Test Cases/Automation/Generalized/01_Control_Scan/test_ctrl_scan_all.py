@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """批量运行 01_Control_Scan 目录下所有用例，生成 txt 总结报告。
 
+可自动化：manual（手动按需批量运行）
+
 - 逐个以子进程运行目录下所有 test_*.py（排除本 runner 自身 test_ctrl_scan_all.py）。
 - 子进程 stdin 继承当前终端：原脚本内部的人工操作提示（开关机、插拔 dongle 等）
   由测试人员现场处理，无需在本 runner 里重复提示。

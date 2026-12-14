@@ -7,11 +7,11 @@
 | 项 | 内容 |
 |----|------|
 | 设备型号 | Cerelax（脑电头环） |
-| 广播名前缀 | 待确认 |
+| 广播名前缀 | Cerelax-Pro |
 | 类型归属 | 头环 / EEG 设备 |
-| 核心能力 | NTF_EEG（2 通道脑电）、NTF_PPG、NTF_IMU、NTF_IMPEDANCE（电极接触检测） |
-| 采样率 | EEG `250`（唯一）；IMU `50\|100\|200`；PPG `50\|100\|200\|400` |
-| SDK 版本 | 1.4.4 |
+| 核心能力 | NTF_EEG（2 通道脑电）、NTF_PPG、NTF_SPO2、NTF_IMU、NTF_IMPEDANCE（电极接触检测） |
+| 采样率 | EEG `250\|500\|1000`（默认 500）；IMU `50\|100\|200`（默认 200）；PPG `50\|100\|200\|400`（默认 50） |
+| SDK 版本 | 1.5.0 |
 
 ## 能力假设（连接后用 getDeviceInfo() 确认）
 
@@ -19,27 +19,27 @@
 
 | 能力 | 判定字段（DeviceInfo） | 假设 | 状态 |
 |------|------------------------|------|------|
-| 脑电 EEG | `EegChannelCount > 0` | 支持（2 通道，核心） | 待确认 |
-| PPG | `PpgChannelCount > 0` | 支持（核心） | 待确认 |
-| 聚合 IMU（NTF_IMU） | `ImuChannelCount > 0` | 待确认（聚合流或四路独立 `NTF_GFORCE_*`） | 待确认 |
-| 加速度 ACC | `AccChannelCount > 0` | 可能支持（IMU 组成） | 待确认 |
-| 陀螺仪 GYRO | `GyroChannelCount > 0` | 可能支持（IMU 组成） | 待确认 |
-| 欧拉角 Euler | `EulerChannelCount > 0` | 可能支持 | 待确认 |
-| 四元数 Quat | `QuatChannelCount > 0` | 可能支持 | 待确认 |
-| 阻抗 IMPEDANCE | `ImpeChannelCount > 0` | 支持（2 通道电极接触检测） | 待确认 |
-| SpO2 | `Spo2ChannelCount > 0` | 待确认（PPG 相关） | 待确认 |
-| 心电 ECG | `EcgChannelCount > 0` | 不支持（头环无 ECG） | 待确认 |
-| 肌电 EMG | `EmgChannelCount > 0` | 不支持（脑电头环） | 待确认 |
-| 手势 GEST | 起流后看 NTF_GEST | 不支持（脑电头环） | 待确认 |
-| 呼吸 BRTH | `BrthChannelCount > 0` | 不支持 | 待确认 |
-| 磁角度 MAG_ANGLE | `MagAngleChannelCount > 0` | 待确认 | 待确认 |
+| 脑电 EEG | `EegChannelCount > 0` | 支持（2 通道，核心） | 适用 |
+| PPG | `PpgChannelCount > 0` | 支持（2 通道，核心） | 适用 |
+| 聚合 IMU（NTF_IMU） | `ImuChannelCount > 0` | 支持（6 通道 = acc3+gyro3，无 Euler/Quat） | 适用 |
+| 加速度 ACC | `AccChannelCount > 0` | 支持（3 通道，IMU 组成） | 适用 |
+| 陀螺仪 GYRO | `GyroChannelCount > 0` | 支持（3 通道，IMU 组成） | 适用 |
+| 欧拉角 Euler | `EulerChannelCount > 0` | 不支持（6 轴 IMU 无欧拉角） | 不支持 |
+| 四元数 Quat | `QuatChannelCount > 0` | 不支持（6 轴 IMU 无四元数） | 不支持 |
+| 阻抗 IMPEDANCE | `ImpeChannelCount > 0` | 支持（2 通道电极接触检测） | 适用 |
+| SpO2 | `Spo2ChannelCount > 0` | 支持（2 通道） | 适用 |
+| 心电 ECG | `EcgChannelCount > 0` | 不支持（头环无 ECG） | 不支持 |
+| 肌电 EMG | `EmgChannelCount > 0` | 不支持（脑电头环） | 不支持 |
+| 手势 GEST | 起流后看 NTF_GEST | 不支持（脑电头环） | 不支持 |
+| 呼吸 BRTH | `BrthChannelCount > 0` | 不支持 | 不支持 |
+| 磁角度 MAG_ANGLE | `MagAngleChannelCount > 0` | 不支持（无磁力计） | 不支持 |
 
-> 与 OB6000C 的关键差异：Cerelax 为 **2 通道 EEG 头环**（OB6000C 为 32 通道），并**新增 PPG / IMU / Impedance 电极接触检测**；不支持 ECG / EMG / GEST / BRTH。
+> 与 OB6000C 的关键差异：Cerelax 为 **2 通道 EEG 头环**（OB6000C 为 32 通道），并**新增 PPG / SpO2 / IMU（6 轴） / Impedance 电极接触检测**；不支持 ECG / EMG / GEST / BRTH / Euler / Quat / MAG_ANGLE。
 > 采样率有三套（EEG / IMU / PPG）。SDK 1.3.0 已文档化 `setParam`/`getParam` 的 `EEG_SAMPLE_RATE` / `IMU_SAMPLE_RATE` / `PPG_SAMPLE_RATE`（含 `_LIST` 可选值查询）。IMU/PPG 采样率按设备能力门控（IMU 需扩展 IMU 能力、PPG 需 PPG 能力），能力缺失或列表为空时返回 `Error`，仅可读 `getDeviceInfo()` 的只读字段（`ImuSampleRate` / `PpgSampleRate`）作为标称参考。相关用例见 PARAM-FUNC-011/012/013、DATA-FUNC-014。
 
 ## 环境与前置条件
 
-- Python 3.10~3.14，`sensor-sdk==1.4.4`（`pip install --upgrade sensor-sdk`）。
+- Python 3.10~3.14，`sensor-sdk==1.5.0`（`pip install --upgrade sensor-sdk`）。
 - SDK 1.4.3 关键变更（相对 1.3.x，影响用例预期）：`setParam`/`getParam` 出错时**抛 `IOError`**（不再返回 `"Error: ..."` 字符串）；阻抗流 `NTF_IMPEDANCE` 固定 1Hz。参数类用例的「返回 Error」预期需按「抛 `IOError` / 返回 `<IOError: ...>`」重新判定。
 - 蓝牙开启（bleak 后端）或 dongle 已绑定（bumble 后端，`checkSetupDongle()` 返回 `OK`）。
 - 设备上电、在扫描范围内。

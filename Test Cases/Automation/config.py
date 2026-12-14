@@ -2,7 +2,7 @@
 """测试设备配置（支持多台设备）。
 
 DEVICES 为设备列表，每台字段：
-    name_prefix : 型号标识（如 "OB6000A"/"OB6000C"/"gForceUltra"/"Cerelax"），
+    name_prefix : 型号标识（如 "OB6000A"/"OB6000C"/"gForceUltra-E"/"gForceMax-E"/"Cerelax-Pro"），
                   用作 spec 加载键（common.load_spec），不参与蓝牙扫描匹配
     mac         : 精确 MAC 地址（大写、含冒号）；非空时优先按 MAC 精确匹配
     identity    : 蓝牙地址后四位（如 "6C6B"，对应广播名 "OB6000C(6C6B)" 括号内部分）；
@@ -15,6 +15,8 @@ DEVICES 为设备列表，每台字段：
     各脚本统一从 common.py 读，不要在脚本里硬编码 identity 字符串。
     例：TARGET_IDENTITY = "80F9" 或 "80F9,6C6B"。
 """
+
+import os
 
 # ---- 通用测试参数 ----
 SCAN_TIMEOUT_MS = 5000              # 扫描时长（毫秒）
@@ -34,8 +36,11 @@ MIN_SAMPLES = 1                     # 判定"收到数据"的最小样本数
 #TARGET_IDENTITY = "854A"  #Cerelax Pro
 #TARGET_IDENTITY = "851C"  #Cerelax Pro
 # TARGET_IDENTITY = "8517"  #Cerelax Pro
-# TARGET_IDENTITY = "A2A2"  #gForceUltra
-TARGET_IDENTITY = "9AA7"  #gForceMax
+TARGET_IDENTITY = "9746"  #Cerelax Pro
+# TARGET_IDENTITY = "6C6B"  #OB6000C
+# TARGET_IDENTITY = "A2A3"  #gForceUltra
+# TARGET_IDENTITY = "9AA7"  #gForceMax-E
+# TARGET_IDENTITY = "9A9B"  #gForceMax-E
 
 # ---- 设备列表（支持多台）----
 # 注意：所有目标设备 identity 必须在此列表中，否则 common.py 启动时报错。
@@ -76,89 +81,22 @@ DEVICES = [
         "identity": "5B82",
     },
     {
-        "name_prefix": "gForceUltra",
-        "mac": "BC:93:2A:3F:80:F2",
-        "identity": "80F2",
-    },
-    {
-        "name_prefix": "gForceUltra",
-        "mac": "BC:93:2A:3F:80:F4",
-        "identity": "80F4",
-    },
-    {
-        "name_prefix": "gForceUltra",
-        "mac": "BC:93:2A:3F:80:F3",
-        "identity": "80F3",
-    },
-    {
-        "name_prefix": "gForceUltra",
-        "mac": "BC:93:2A:3F:80:DC",
-        "identity": "80DC",
-    },
-
-    {
-        "name_prefix": "gForceUltra",
-        "mac": "F0:44:D3:00:B3:83",
-        "identity": "B383",
-    },
-
-    {
-        "name_prefix": "gForceUltra",
-        "mac": "BC:93:2A:3F:80:EF",
-        "identity": "80EF",
-    },
-    {
-        "name_prefix": "gForceUltra",
-        "mac": "BC:93:2A:3F:9F:96",
-        "identity": "9F96",
-    },
-    {
-        "name_prefix": "gForceUltra",
+        "name_prefix": "gForceUltra-E",
         "mac": "BC:93:2A:3F:9F:E1",
         "identity": "9FE1",
     },
     {
-        "name_prefix": "gForceUltra",
-        "mac": "BC:93:2A:3F:80:E5",
-        "identity": "80E5",
-    },
-    {
-        "name_prefix": "gForceUltra",
-        "mac": "BC:93:2A:3F:80:F9",
-        "identity": "80F9",
-    },
-    {
-        "name_prefix": "gForceUltra",
-        "mac": "BC:93:2A:3F:80:F8",
-        "identity": "80F8",
-    },
-    {
-        "name_prefix": "gForceUltra",
-        "mac": "BC:93:2A:3F:80:E1",
-        "identity": "80E1",
-    },
-    {
-        "name_prefix": "gForceUltra",
-        "mac": "BC:93:2A:3F:A2:CD",
-        "identity": "A2CD",
-    },
-    {
-        "name_prefix": "gForceUltra",
+        "name_prefix": "gForceUltra-E",   # A2A3，规格同 gForceUltra-E
         "mac": "BC:93:2A:3F:A2:A3",
         "identity": "A2A3",
     },
-        {
-        "name_prefix": "gForceUltra",
-        "mac": "BC:93:2A:3F:A2:A2",
-        "identity": "A2A2",
-    },
     {
-        "name_prefix": "Cerelax",
+        "name_prefix": "Cerelax-Pro",
         "mac": "BC:93:2A:3F:85:0B",
         "identity": "850B",
     },
     {
-        "name_prefix": "Cerelax",
+        "name_prefix": "Cerelax-Pro",
         "mac": "BC:93:2A:3F:85:1C",
         "identity": "851C"
     },
@@ -168,7 +106,7 @@ DEVICES = [
         "identity": "8517"
     },
     {
-        "name_prefix": "Cerelax",
+        "name_prefix": "Cerelax-Pro",
         "mac": "BC:93:2A:3F:85:4A",
         "identity": "854A"
     },
@@ -178,17 +116,22 @@ DEVICES = [
         "identity": "84F9"
     },
     {
-        "name_prefix": "gForceMax",
+        "name_prefix": "Cerelax-Pro",
+        "mac": "BC:93:2A:3F:97:46",
+        "identity": "9746"
+    },
+    {
+        "name_prefix": "gForceMax-E",
         "mac": "BC:93:2A:3F:9A:91",           
         "identity": "9A91",
     },
     {
-        "name_prefix": "gForceMax",
+        "name_prefix": "gForceMax-E",
         "mac": "BC:93:2A:3F:9A:9B",
         "identity": "9A9B",
     },
     {
-        "name_prefix": "gForceMax",
+        "name_prefix": "gForceMax-E",
         "mac": "BC:93:2A:3F:9A:A7",
         "identity": "9AA7",
     },
@@ -224,18 +167,33 @@ DEVICES = [
     },
 ]
 
+# ---- 运行时目标覆盖（Dashboard 设备选择 / 环境变量 SYNC_TARGET_IDENTITY）----
+# 支持逗号分隔的多台（多设备用例联合扫描）；只有登记在 DEVICES 里的 identity 才会生效，
+# 未登记的被忽略，避免误连未登记设备。全部无效时沿用上面的默认值。
+_env_target = os.environ.get("SYNC_TARGET_IDENTITY", "").strip().upper()
+if _env_target:
+    _defined_identities = {(d.get("identity") or "").strip().upper() for d in DEVICES}
+    _defined_identities.discard("XXXX")  # 占位 identity 不参与运行时覆盖
+    _env_ids, _seen_ids = [], set()
+    for _ident in (s.strip() for s in _env_target.split(",")):
+        if _ident and _ident in _defined_identities and _ident not in _seen_ids:
+            _seen_ids.add(_ident)
+            _env_ids.append(_ident)
+    if _env_ids:
+        TARGET_IDENTITY = ",".join(_env_ids)
+
 # ---- 设备规格映射（name_prefix -> device_specs 下的文件名，不含 .py 后缀）----
 # 每个设备型号一份 spec（期望基线），测试脚本用 common.load_spec(name_prefix) 读取。
 # 同型号多台设备共用同一份 spec，避免逐次确认。新增型号：复制规格文件 + 在此注册映射。
 # 注意：OB 系列已按广播名型号细化（OB6000A/OB6000C 各自 spec）。
 #       2046/5B82 型号待探测确认，暂兜底到 ob6000c；OB3000 等其它型号待补。
 MODEL_SPEC = {
-    "gForceUltra": "gforce_ultra",
+    "gForceUltra-E": "gforce_ultra_e",
     "OB6000A": "ob6000a",
     "OB6000C": "ob6000c",
     "OB": "ob6000c",   # 兜底：未知 OB 型号暂按 OB6000C
     "Cerelax-Pro": "cerelax_pro",
-    "gForceMax": "gforce_max",
+    "gForceMax-E": "gforce_max_e",
     "ORehabArm": "rehab_arm",
     "OB3000": "ob3000",
     "OB5000": "ob5000",

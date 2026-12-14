@@ -40,9 +40,9 @@ import config
 import common
 from common import _identity_of, match_target, resolve_target_identity
 
-MAX_ROUNDS = 50          # 共跑 50 轮
-STREAM_SECONDS = 60     # 每轮起流时长 60 秒
-CHECK_INTERVAL = 30      # 每 30 秒输出一次电量
+MAX_ROUNDS = common.env_int("MAX_ROUNDS", 50)          # 共跑 50 轮
+STREAM_SECONDS = common.env_int("STREAM_SECONDS", 60)     # 每轮起流时长 60 秒
+CHECK_INTERVAL = common.env_int("CHECK_INTERVAL", 30)      # 每 30 秒输出一次电量
 
 
 def _on_error(sensor, reason):

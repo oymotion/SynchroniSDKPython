@@ -12,6 +12,7 @@ config.py in the parent Automation/ directory.
 import re
 import sys
 import os
+import json
 import time
 import asyncio
 import importlib
@@ -47,6 +48,62 @@ def _parse_target_identities():
 
 # 模块加载时解析并校验
 TARGET_IDENTITIES = _parse_target_identities()
+
+
+# ---------------------------------------------------------------- 运行时参数覆盖
+# Dashboard（或命令行）通过 SYNC_<常量名> 环境变量覆盖脚本里的可调常量，
+# 无需改文件即可调整时长/轮次/档位/测试点等。值非法时打印提示并回退默认值。
+
+def _env_value(name):
+    return os.environ.get(f"SYNC_{name}")
+
+
+def env_int(name, default):
+    """读取整数型可调参数；环境变量未设置或非法时返回 default。"""
+    raw = _env_value(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return int(raw.strip())
+    except ValueError:
+        print(f"[common] 环境变量 SYNC_{name}={raw!r} 不是整数，使用默认值 {default}", flush=True)
+        return default
+
+
+def env_float(name, default):
+    """读取浮点型可调参数；环境变量未设置或非法时返回 default。"""
+    raw = _env_value(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return float(raw.strip())
+    except ValueError:
+        print(f"[common] 环境变量 SYNC_{name}={raw!r} 不是数字，使用默认值 {default}", flush=True)
+        return default
+
+
+def env_str(name, default):
+    """读取字符串型可调参数；未设置时返回 default（设置为空串则返回空串）。"""
+    raw = _env_value(name)
+    return default if raw is None else raw.strip()
+
+
+def env_list(name, default):
+    """读取列表型可调参数；支持 JSON 数组或逗号分隔，未设置时返回 default。"""
+    raw = _env_value(name)
+    if raw is None:
+        return default
+    text = raw.strip()
+    if not text:
+        return []
+    if text.startswith("["):
+        try:
+            value = json.loads(text)
+            return value if isinstance(value, list) else default
+        except ValueError:
+            print(f"[common] 环境变量 SYNC_{name}={raw!r} 不是合法 JSON，使用默认值 {default}", flush=True)
+            return default
+    return [s.strip() for s in text.split(",") if s.strip()]
 
 
 def record(results, name, ok, expect, actual):
@@ -388,13 +445,16 @@ def scan_and_match(ctrl, scan_ms=None, target_identity=None, retries=3, interval
         except Exception as e:
             devices = None
             print(f"[common] scan 抛异常（第 {attempt}/{retries} 次）: {type(e).__name__}: {e}", flush=True)
-        _log_devices(devices)
         target = match_target(devices, target_identity=target_identity)
+        print(f"[common] 扫描到 {len(devices or [])} 台设备，"
+              f"目标: {getattr(target, 'Name', '') or '未匹配'}", flush=True)
         if target is not None:
             return target, devices
         if attempt < retries:
             print(f"[common] 未匹配到目标设备，{interval}s 后重试（{attempt}/{retries}）...", flush=True)
             time.sleep(interval)
+        else:
+            _log_devices(devices)
     return None, devices
 
 
@@ -416,11 +476,15 @@ async def async_scan_and_match(ctrl, scan_ms=None, target_identity=None, retries
             devices = None
             print(f"[common] asyncScan 抛异常（第 {attempt}/{retries} 次）: {type(e).__name__}: {e}", flush=True)
         target = match_target(devices, target_identity=target_identity)
+        print(f"[common] 扫描到 {len(devices or [])} 台设备，"
+              f"目标: {getattr(target, 'Name', '') or '未匹配'}", flush=True)
         if target is not None:
             return target, devices
         if attempt < retries:
             print(f"[common] 未匹配到目标设备，{interval}s 后重试（{attempt}/{retries}）...", flush=True)
             await asyncio.sleep(interval)
+        else:
+            _log_devices(devices)
     return None, devices
 
 
@@ -450,14 +514,19 @@ def scan_and_match_all(ctrl, scan_ms=None, required=None, retries=3, interval=10
         except Exception as e:
             devices = None
             print(f"[common] scan 抛异常（第 {attempt}/{retries} 次）: {type(e).__name__}: {e}", flush=True)
-        _log_devices(devices)
         matched = match_all_targets(devices)
-        print(f"[common] 匹配到 {len(matched)} 台目标设备", flush=True)
+        print(f"[common] 扫描到 {len(devices or [])} 台设备，"
+              f"匹配到 {len(matched)}/{required} 台目标设备", flush=True)
+        if matched:
+            print("[common] 匹配明细: " + ", ".join(
+                f"{tid}@{getattr(d, 'Address', '?')}" for tid, d in matched), flush=True)
         if len(matched) >= required:
             return matched, devices
         if attempt < retries:
             print(f"[common] 未匹配齐目标设备（{len(matched)}/{required}），{interval}s 后重试（{attempt}/{retries}）...", flush=True)
             time.sleep(interval)
+        else:
+            _log_devices(devices)
     return matched, devices
 
 
@@ -479,15 +548,167 @@ async def async_scan_and_match_all(ctrl, scan_ms=None, required=None, retries=3,
         except Exception as e:
             devices = None
             print(f"[common] asyncScan 抛异常（第 {attempt}/{retries} 次）: {type(e).__name__}: {e}", flush=True)
-        _log_devices(devices)
         matched = match_all_targets(devices)
-        print(f"[common] 匹配到 {len(matched)} 台目标设备", flush=True)
+        print(f"[common] 扫描到 {len(devices or [])} 台设备，"
+              f"匹配到 {len(matched)}/{required} 台目标设备", flush=True)
+        if matched:
+            print("[common] 匹配明细: " + ", ".join(
+                f"{tid}@{getattr(d, 'Address', '?')}" for tid, d in matched), flush=True)
         if len(matched) >= required:
             return matched, devices
         if attempt < retries:
             print(f"[common] 未匹配齐目标设备（{len(matched)}/{required}），{interval}s 后重试（{attempt}/{retries}）...", flush=True)
             await asyncio.sleep(interval)
+        else:
+            _log_devices(devices)
     return matched, devices
+
+
+def _install_global_bin_log_hook():
+    """Dashboard「记录 bin」全局开关（环境变量 SYNC_BIN_LOG=1 时生效）。
+
+    Dashboard 运行用例前注入：
+        SYNC_BIN_LOG=1        开启全局 bin 抓包
+        SYNC_BIN_DIR=<目录>   bin 落盘目录
+    这里包装 SensorProfile 的起流/断开接口：
+      - 起流前把 SDK 日志/bin 目录指向 SYNC_BIN_DIR，并
+        setParam("DEBUG_BLE_DATA_PATH", "True")；
+      - 断开时 setParam("DEBUG_BLE_DATA_PATH", "False") 并打印 bin 文件路径，
+        便于在运行日志里直接定位 bin。
+    同步/异步接口都覆盖；幂等，重复 import 只包装一次。
+    """
+    raw = os.environ.get("SYNC_BIN_LOG", "").strip().lower()
+    if raw not in ("1", "true", "yes", "on"):
+        return
+    try:
+        import sensor.sensor_profile as _sp
+        from sensor import SensorControllerInstance as _ctrl
+    except Exception:
+        return
+
+    def _enable_bin(sensor) -> None:
+        bin_dir = (os.environ.get("SYNC_BIN_DIR") or "").strip()
+        if bin_dir and not getattr(_ctrl, "_sync_bin_log_path_set", False):
+            # 脚本自己没设日志目录时才指向面板 bin 目录，避免覆盖脚本既有落盘位置
+            try:
+                os.makedirs(bin_dir, exist_ok=True)
+                _ctrl.setLogPath(True, bin_dir)
+            except Exception as e:
+                print(f"[bin] 设置 bin 落盘目录失败 {type(e).__name__}: {e}", flush=True)
+        try:
+            ret = sensor.setParam("DEBUG_BLE_DATA_PATH", "True")
+            print(f"[bin] 全局开关：已开启 bin 录制 -> {ret!r}", flush=True)
+        except Exception as e:
+            print(f"[bin] 全局开关：开启 bin 录制失败 {type(e).__name__}: {e}", flush=True)
+
+    def _disable_bin(sensor) -> None:
+        try:
+            sensor.setParam("DEBUG_BLE_DATA_PATH", "False")
+        except Exception:
+            pass
+        try:
+            path = sensor.getParam("DEBUG_BLE_DATA_PATH")
+        except Exception:
+            path = ""
+        if not (isinstance(path, str) and path.strip()):
+            return
+        print(f"[bin] bin 文件: {path}", flush=True)
+        # 汇总到面板 bin 目录，方便「打开 bin 目录」里直接看到
+        bin_dir = (os.environ.get("SYNC_BIN_DIR") or "").strip()
+        try:
+            if not bin_dir:
+                return
+            for _ in range(10):  # 等 SDK 把 bin 落盘（断开后可能稍有延迟）
+                if os.path.isfile(path):
+                    break
+                time.sleep(0.2)
+            if not os.path.isfile(path):
+                return
+            if os.path.abspath(os.path.dirname(path)) == os.path.abspath(bin_dir):
+                return
+            import shutil
+            os.makedirs(bin_dir, exist_ok=True)
+            dest = os.path.join(bin_dir, os.path.basename(path))
+            shutil.copy2(path, dest)
+            print(f"[bin] 已汇总到: {dest}", flush=True)
+        except Exception as e:
+            print(f"[bin] 汇总 bin 失败 {type(e).__name__}: {e}", flush=True)
+
+    cls = _sp.SensorProfile
+
+    try:
+        import sensor.sensor_controller as _sc
+
+        _orig_setlog = _sc.SensorController.setLogPath
+        if not getattr(_orig_setlog, "_sync_bin_log_wrapped", False):
+            def _setlog(self, *args, **kwargs):
+                ret = _orig_setlog(self, *args, **kwargs)
+                self._sync_bin_log_path_set = True
+                return ret
+
+            _setlog._sync_bin_log_wrapped = True
+            _sc.SensorController.setLogPath = _setlog
+    except Exception:
+        pass
+
+    orig_start = cls.startDataNotification
+    if not getattr(orig_start, "_sync_bin_log_wrapped", False):
+        def _start(self, *args, **kwargs):
+            _enable_bin(self)
+            return orig_start(self, *args, **kwargs)
+
+        _start._sync_bin_log_wrapped = True
+        cls.startDataNotification = _start
+
+    orig_async_start = cls.asyncStartDataNotification
+    if not getattr(orig_async_start, "_sync_bin_log_wrapped", False):
+        async def _async_start(self, *args, **kwargs):
+            _enable_bin(self)
+            return await orig_async_start(self, *args, **kwargs)
+
+        _async_start._sync_bin_log_wrapped = True
+        cls.asyncStartDataNotification = _async_start
+
+    orig_disconnect = cls.disconnect
+    if not getattr(orig_disconnect, "_sync_bin_log_wrapped", False):
+        def _disconnect(self, *args, **kwargs):
+            ret = orig_disconnect(self, *args, **kwargs)
+            _disable_bin(self)
+            return ret
+
+        _disconnect._sync_bin_log_wrapped = True
+        cls.disconnect = _disconnect
+
+    orig_async_disconnect = cls.asyncDisconnect
+    if not getattr(orig_async_disconnect, "_sync_bin_log_wrapped", False):
+        async def _async_disconnect(self, *args, **kwargs):
+            ret = await orig_async_disconnect(self, *args, **kwargs)
+            _disable_bin(self)
+            return ret
+
+        _async_disconnect._sync_bin_log_wrapped = True
+        cls.asyncDisconnect = _async_disconnect
+
+
+def _install_global_log_dir_hook():
+    """Dashboard 失败证据：环境变量 SYNC_LOG_DIR 存在时，import 即把 SDK 日志目录指过去。
+
+    Dashboard 每个用例注入独立的 SYNC_LOG_DIR，这样 controller / profile / helper
+    日志从进程第一行（scan、connect 阶段）就落在证据目录里——如果等到起流再
+    setLogPath，中途切换会新开日志文件、不迁移之前的记录（实测行为）。
+
+    脚本自己再调用 setLogPath 时仍以脚本为准（后调用覆盖）。
+    """
+    log_dir = (os.environ.get("SYNC_LOG_DIR") or "").strip()
+    if not log_dir:
+        return
+    try:
+        from sensor import SensorControllerInstance as _ctrl
+        os.makedirs(log_dir, exist_ok=True)
+        _ctrl.setLogPath(True, log_dir)
+        print(f"[evidence] SDK 日志目录: {log_dir}", flush=True)
+    except Exception as e:
+        print(f"[evidence] 设置 SDK 日志目录失败 {type(e).__name__}: {e}", flush=True)
 
 
 def _install_bin_info_compat_shim():
@@ -518,3 +739,8 @@ def _install_bin_info_compat_shim():
 
 
 _install_bin_info_compat_shim()
+
+# 顺序要求：先装 bin hook（会包装 setLogPath），再设证据日志目录，
+# 这样 _enable_bin 能通过 _sync_bin_log_path_set 感知「目录已指向证据目录」而不覆盖。
+_install_global_bin_log_hook()
+_install_global_log_dir_hook()

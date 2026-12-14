@@ -2,7 +2,7 @@
 """CTRL-FUNC-009：getConnectedSensors/getConnectedDevices。
 
 对应用例：01_控制器与扫描.md -> CTRL-FUNC-009
-可自动化：semi-auto（运行前需人工确认设备在范围内）
+可自动化：auto（设备开机且在范围内即可）
 
 前置条件（运行前请人工准备好）：
   - 主机(电脑)：蓝牙已开启
@@ -64,14 +64,9 @@ def main():
         ctrl.terminate()
         return
 
-    # 扫描发现设备
+    # 扫描发现设备（scan_and_match 自带重试，应对连续跑用例时首次 scan 扫不到目标）
     print(f"\n[扫描] SensorController.scan({config.SCAN_TIMEOUT_MS}) ...", flush=True)
-    try:
-        devices = ctrl.scan(config.SCAN_TIMEOUT_MS)
-    except Exception as e:
-        devices = None
-        print(f"[扫描] 抛异常 {type(e).__name__}: {e}", flush=True)
-    target = common.match_target(devices)
+    target, _ = common.scan_and_match(ctrl, scan_ms=config.SCAN_TIMEOUT_MS)
 
     if target is None:
         print("[检查] 未发现目标设备", flush=True)

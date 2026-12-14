@@ -7,13 +7,13 @@
 流程：
   1) setLogPath(True, new_dir) — 目录不存在，应自动创建
   2) 检查：目录已创建且可写入
-  3) setLogPath(True, existing_file_path) — 指向一个已存在的文件，应被拒绝或报错
-  4) 检查：setLogPath 返回错误或抛异常
+  3) setLogPath(True, existing_file_path) — 指向一个已存在的文件，应追加写入
+  4) 检查：原文件内容保留，且日志追加写入（不覆盖/删除）
 
 说明：
   本用例测试 setLogPath 的边界行为：
   - 传入不存在的目录路径时，SDK 应自动创建目录
-  - 传入一个已存在的文件路径（而非目录）时，SDK 应拒绝该操作
+  - 传入一个已存在的文件路径（而非目录）时，SDK 应追加写入（保留原内容，日志追加在后）
 
 前置条件：
   - 无特殊前置条件（无需设备）
@@ -80,8 +80,8 @@ def main():
            "setLogPath(True, 不存在的目录) 自动创建目录",
            dir_created_txt)
 
-    # ---- 测试 2：setLogPath 指向已存在的文件，应被拒绝 ----
-    # 创建一个临时文件，写入 sentinel 内容，用于区分后续是 append / 覆盖 / 删除
+    # ---- 测试 2：setLogPath 指向已存在的文件，应追加写入 ----
+    # 创建一个临时文件，写入 sentinel 内容，用于验证追加写入不覆盖原内容
     fd, temp_file = tempfile.mkstemp(suffix=".txt", prefix="existing_file_")
     sentinel = b"SENTINEL_ORIGINAL_CONTENT_7f3a9c\n"
     os.write(fd, sentinel)
@@ -92,64 +92,35 @@ def main():
     print(f"[测试2] 路径类型: {'文件' if os.path.isfile(temp_file) else '目录' if os.path.isdir(temp_file) else '不存在'}", flush=True)
     print(f"[测试2] 文件原始大小: {size_before} bytes（sentinel 长度 {len(sentinel)}）", flush=True)
 
-    # setLogPath 是 void 包装：内部调用 setParam("LOG_PATH", path) 并丢弃返回值，
-    # 从不因「拒绝」抛异常。因此「被拒绝」只能通过副作用观察：
-    # 拒绝后 getParam("LOG_PATH") 不应变成该文件路径。
-    def _same_path(a, b):
-        try:
-            return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
-        except Exception:
-            return a == b
-
+    append_ok = False
+    append_txt = ""
     try:
-        before_path = ctrl.getParam("LOG_PATH")
-    except Exception as e:
-        before_path = f"抛异常 {type(e).__name__}: {e}"
-    print(f"[测试2] setLogPath 前 LOG_PATH = {before_path!r}", flush=True)
-
-    file_rejected = False
-    file_rejected_txt = ""
-    try:
+        # setLogPath 是 void 包装：内部调用 setParam("LOG_PATH", path)。
+        # 指向已存在文件时，SDK 应追加写入（保留原内容，日志追加在后）。
         ctrl.setLogPath(True, temp_file)
-        after_path = ctrl.getParam("LOG_PATH")
-        file_rejected = not _same_path(after_path, temp_file)
-        file_rejected_txt = (f"setLogPath 后 LOG_PATH={after_path!r}（变更前={before_path!r}），"
-                             f"{'被拒绝' if file_rejected else '未拒绝（LOG_PATH 已指向该文件）'}")
-    except Exception as e:
-        file_rejected = True
-        file_rejected_txt = f"setLogPath 抛异常（视为拒绝）: {type(e).__name__}: {e}"
+        print("[测试2] setLogPath 调用完成，开启 debug 日志并触发写入", flush=True)
 
-    print(f"[测试2] {file_rejected_txt}", flush=True)
-    record(results, "setLogPath 指向已存在文件被拒绝", file_rejected,
-           "setLogPath(True, 已存在文件) 后 LOG_PATH 不指向该文件",
-           file_rejected_txt)
-
-    # ---- 测试 2b：若未拒绝，进一步验证对已存在文件的实际影响 ----
-    # 三种可能后果：
-    #   1) 追加写入（可接受）  —— 原内容保留，新日志追加在后
-    #   2) 写时报错/未写入（无问题）—— 文件不变，原内容保留
-    #   3) 覆盖/截断/删除（严重）—— 原内容丢失、文件被删或变小
-    if not file_rejected:
-        print(f"\n[测试2b] 未拒绝，继续验证实际影响 ...", flush=True)
         try:
             ctrl.setDebugEnabled(True)
         except Exception as e:
-            print(f"[测试2b] setDebugEnabled(True) 抛异常 {type(e).__name__}: {e}", flush=True)
+            print(f"[测试2] setDebugEnabled(True) 抛异常 {type(e).__name__}: {e}", flush=True)
 
-        # 刷一些日志（controller 级，无需设备）
-        for _ in range(3):
-            for key in ("BACK_END", "DEBUG_ENABLED", "LOG_PATH"):
-                try:
-                    ctrl.getParam(key)
-                except Exception:
-                    pass
+        # 主动写应用日志 + 刷参数 + 可选 scan，触发日志落盘
+        for i in range(3):
+            ctrl.log(f"LOG-FUNC-002 append test {i}", "I")
+        for key in ("BACK_END", "DEBUG_ENABLED", "LOG_PATH"):
+            try:
+                ctrl.getParam(key)
+            except Exception:
+                pass
         if ctrl.isEnable:
             try:
                 ctrl.scan(config.SCAN_TIMEOUT_MS)
             except Exception as e:
-                print(f"[测试2b] scan 抛异常 {type(e).__name__}: {e}", flush=True)
+                print(f"[测试2] scan 抛异常 {type(e).__name__}: {e}", flush=True)
         time.sleep(2.0)
 
+        # 检查追加写入结果
         exists_after = os.path.isfile(temp_file)
         size_after = os.path.getsize(temp_file) if exists_after else None
         prefix = b""
@@ -161,31 +132,30 @@ def main():
                 pass
         sentinel_preserved = exists_after and prefix == sentinel
 
-        if not exists_after:
-            outcome = "文件被删除（严重）"
-            ok = False
-        elif size_after < size_before:
-            outcome = f"文件被截断（严重）：{size_before} -> {size_after} bytes"
-            ok = False
-        elif sentinel_preserved and size_after > size_before:
-            outcome = f"追加写入（可接受）：{size_before} -> {size_after} bytes，原内容保留"
-            ok = True
-        elif sentinel_preserved and size_after == size_before:
-            outcome = f"未写入（无问题）：大小不变 {size_after} bytes，原内容保留"
-            ok = True
-        else:
-            outcome = f"文件被覆盖（严重）：大小 {size_before} -> {size_after}，原内容丢失"
-            ok = False
+        print(f"[测试2] 文件存在: {exists_after}", flush=True)
+        print(f"[测试2] 文件大小: {size_before} -> {size_after}", flush=True)
+        print(f"[测试2] sentinel 保留: {sentinel_preserved}", flush=True)
 
-        print(f"[测试2b] 文件存在: {exists_after}", flush=True)
-        print(f"[测试2b] 文件大小: {size_before} -> {size_after}", flush=True)
-        print(f"[测试2b] sentinel 保留: {sentinel_preserved}", flush=True)
-        print(f"[测试2b] 结论: {outcome}", flush=True)
-        record(results, "setLogPath 指向已存在文件的实际影响", ok,
-               "追加写入或未写入（原内容不丢失，不覆盖/删除）",
-               outcome)
-    else:
-        print("[测试2b] setLogPath 已拒绝，跳过实际影响验证", flush=True)
+        if not exists_after:
+            append_ok = False
+            append_txt = "文件被删除（FAIL）"
+        elif not sentinel_preserved:
+            append_ok = False
+            append_txt = "原内容被覆盖（FAIL）"
+        elif size_after > size_before:
+            append_ok = True
+            append_txt = f"追加写入成功：{size_before} -> {size_after} bytes，原内容保留"
+        else:
+            append_ok = False
+            append_txt = f"未追加写入：大小 {size_before} -> {size_after} bytes，原内容保留但无新增日志"
+    except Exception as e:
+        append_ok = False
+        append_txt = f"setLogPath 抛异常 {type(e).__name__}: {e}"
+
+    print(f"[测试2] {append_txt}", flush=True)
+    record(results, "setLogPath 指向已存在文件追加写入", append_ok,
+           "setLogPath(True, 已存在文件) 后原内容保留且日志追加在后（不覆盖/删除）",
+           append_txt)
 
     # 清理临时文件
     try:

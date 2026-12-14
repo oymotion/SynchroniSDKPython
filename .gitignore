@@ -17,9 +17,26 @@ examples/dist/
 examples/*.spec
 examples/__pycache__/*.pyc
 
-# 运行产物目录（采样率测量结果 / e2e 日志）
+# 运行产物目录（采样率测量结果）
 /Test Cases/Automation/Generalized/Sample Rate Result/
-/Test Cases/Automation/Generalized/e2e_logs/
 /Test Cases/Automation/Cerelax Pro/Sample Rate Result/
-/Test Cases/Automation/Cerelax Pro/SanityLogs/
-/Test Cases/Automation/Cerelax Pro/e2e_logs/
+
+# 运行产物日志目录（各设备/脚本生成的 SanityLogs / e2e_logs / *_logs）
+/Test Cases/Automation/**/SanityLogs/
+/Test Cases/Automation/**/e2e_logs/
+/Test Cases/Automation/**/*_logs/
+
+# Dashboard 运行状态与日志
+/Test Cases/Automation/Dashboard/state/
+/Test Cases/Automation/Dashboard/evidence/
+
+# bin 离线分析工具与缺陷定位报告（本地分析用，不上传）
+/Test Cases/Automation/Bug Verification/Bin_Analysis/
+
+# AI Agent 配置与说明（不上传）
+/.trae/
+/AGENTS.md
+
+# 工具产物与本地证据（不上传）
+/.trae-html-share-packages/
+/Test Cases/Automation/Generalized/03_Dataflow/evidence/

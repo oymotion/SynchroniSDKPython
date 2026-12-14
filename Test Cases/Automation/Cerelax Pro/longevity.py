@@ -50,16 +50,16 @@ import config
 import common
 from common import _identity_of, scan_and_match, resolve_target_identity
 
-MIN_DURATION_SECONDS = 3 * 3600  # 最小运行时长（秒），默认 3 小时
-LOW_BATTERY_THRESHOLD = 5        # 电量低于该百分比则退出
-CHECK_INTERVAL = 60              # 每 60 秒输出一次状态
+MIN_DURATION_SECONDS = common.env_int("MIN_DURATION_SECONDS", 3 * 3600)  # 最小运行时长（秒），默认 3 小时
+LOW_BATTERY_THRESHOLD = common.env_int("LOW_BATTERY_THRESHOLD", 5)        # 电量低于该百分比则退出
+CHECK_INTERVAL = common.env_int("CHECK_INTERVAL", 60)                    # 每 60 秒输出一次状态
 BIN_COMPLETENESS_RATIO = 0.99    # bin 录制时长/实际起流时长 的完整度下界
 STALL_CHECK_CYCLES = 3           # 连续 N 个周期 batches 无增长即判数据停滞
 SAMPLE_DELTA_TOLERANCE = 0.01    # 样本增量波动阈值（±1%），数据量视角的丢包交叉校验
 BASELINE_CYCLES = [3, 4, 5]      # 取这几个周期的样本增量均值作为固定基准（跳过启动期前 2 个周期）
 BASELINE_DISPERSION_TOLERANCE = 0.02  # 基准期（3/4/5 周期）样本增量之间的最大波动阈值（±2%），超过仅告警不退出
 SAMPLE_DROP_TOLERANCE = 0.05     # 样本增量大幅波动阈值（±5%），与丢包叠加时判为数据质量劣化（仅告警统计）
-RECONNECT_GRACE_SECONDS = 30     # 数据流/设备状态异常后的宽限期（秒），等待自动重连恢复，超时未恢复才退出
+RECONNECT_GRACE_SECONDS = common.env_int("RECONNECT_GRACE_SECONDS", 30)     # 数据流/设备状态异常后的宽限期（秒），等待自动重连恢复，超时未恢复才退出
 GRACE_POLL_INTERVAL = 5          # 宽限期内的轮询间隔（秒），尽快感知数据流恢复
 
 def _list_bins(log_dir):

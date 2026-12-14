@@ -19,7 +19,8 @@
   断言；"Error 开头" 属于查询接口正确返回的合法形态，不判 FAIL。SDK 1.4.3 出错
   可能返回以 "<" 开头的字符串或抛异常，均视为不满足"不崩溃"。
   例外：IMPEDANCE 这类「裸词」键（非 *_SAMPLE_RATE 形式）无独立 SDK 采样率参数，
-  1.4.3 起 getParam 明确返回 "Error: not supported"，作硬断言期待 Error。
+  getParam 作「被拒绝」三态判定（Error 开头 / 抛异常 开头 / < 开头，见 AGENTS §4.3）：
+  1.4.3 返回字符串 "Error: not supported"，1.5.0 起改为抛 OSError("Error: Not supported")。
 
 前置条件：
   - 主机(电脑)：蓝牙已开启
@@ -57,6 +58,11 @@ def _get(sensor, key):
         return sensor.getParam(key)
     except Exception as e:
         return f"抛异常 {type(e).__name__}: {e}"
+
+
+def _is_rejected(v):
+    """SDK 1.4.3 起「被拒绝」三态：Error 开头 / 抛异常 开头 / < 开头。"""
+    return isinstance(v, str) and (v.startswith("Error") or v.startswith("抛异常") or v.startswith("<"))
 
 
 def main():
@@ -177,10 +183,10 @@ def main():
         print(f"[getParam] {list_key} = {v_list!r}", flush=True)
 
         # IMPEDANCE 这类「裸词」键（非 *_SAMPLE_RATE 形式）无独立 SDK 采样率参数，
-        # 1.4.3 起参数能力检查明确返回 "Error: not supported"，作硬断言期待 Error。
+        # 按 §4.3 三态判「被拒绝」（Error 开头 / 抛异常 开头 / < 开头）。
         if not single_key.endswith("_SAMPLE_RATE"):
-            single_ok = isinstance(v_single, str) and v_single.startswith("Error")
-            list_ok = isinstance(v_list, str) and v_list.startswith("Error")
+            single_ok = _is_rejected(v_single)
+            list_ok = _is_rejected(v_list)
             record(results, f"getParam('{single_key}') 期待 not supported", single_ok,
                    f"getParam('{single_key}') 返回 Error（not supported）",
                    f"{single_key}={v_single!r}")

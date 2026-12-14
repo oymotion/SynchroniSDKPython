@@ -46,8 +46,8 @@ import common
 from common import record, _identity_of, scan_and_match, resolve_target_identity
 
 # ---- 排查参数（按需修改）----
-STAGE_SECONDS = 15      # 每阶段停留观察时长（秒），覆盖「连上 2~3 秒断开」
-REPEAT = 3              # 完整轮次，用于偶发问题复现
+STAGE_SECONDS = common.env_int("STAGE_SECONDS", 15)      # 每阶段停留观察时长（秒），覆盖「连上 2~3 秒断开」
+REPEAT = common.env_int("REPEAT", 3)              # 完整轮次，用于偶发问题复现
 READY_TIMEOUT = 15      # connect 后等待到达 Ready 的超时（秒）
 
 # 逐路开关能力探测候选键（Cerelax 功能：imu/eeg/spo2/ppg/阻抗）

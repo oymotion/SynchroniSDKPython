@@ -54,9 +54,9 @@ import config
 import common
 from common import scan_and_match
 
-MEASURE_SECONDS = 1800         # 每次会话正式采集时长（秒）= 30 分钟（长时间积分暴露采样时钟漂移）
+MEASURE_SECONDS = common.env_int("MEASURE_SECONDS", 1800)         # 每次会话正式采集时长（秒）= 30 分钟（长时间积分暴露采样时钟漂移）
 SETTLE_SECONDS = 2.0           # setParam 后等待设备异步生效的静置时长
-WARMUP_SECONDS = 10.0          # 起流后预热时长（丢弃起流初期不稳定样本）
+WARMUP_SECONDS = common.env_float("WARMUP_SECONDS", 10.0)          # 起流后预热时长（丢弃起流初期不稳定样本）
 READY_TIMEOUT = 15             # 连接后等待 Ready 超时（秒）
 FIRST_DATA_TIMEOUT = 10        # 起流后等待首批数据超时（秒）
 SAMPLE_RATE_TOLERANCE = 0.001  # 采样率偏差容差 ±0.1%（千分之一）
@@ -430,7 +430,10 @@ def main():
         print(f"[SanityLog] stdout 日志: {sanity_log}", flush=True)
 
     target_identity = sys.argv[1].strip().upper() if len(sys.argv) > 1 else None
-    rate_filter = sys.argv[2].strip() if len(sys.argv) > 2 else None
+    rate_filter = (sys.argv[2].strip() if len(sys.argv) > 2 else "") \
+        or common.env_str("RATE_FILTER", "") or None
+    stream_filter = (sys.argv[3].strip().upper() if len(sys.argv) > 3 else "") \
+        or common.env_str("STREAM_FILTER", "").upper() or None
     ctrl = SensorControllerInstance
 
     print("=" * 60, flush=True)
@@ -553,7 +556,9 @@ def main():
     # 编排会话
     sessions, fixed_items = _schedule(sample_rates)
     if rate_filter:
-        print(f"[编排] 按采样率档过滤：只跑 {rate_filter}Hz 这一档（跳过其它档）", flush=True)
+        scope = f"流 {stream_filter} 的 " if stream_filter else ""
+        print(f"[编排] 按采样率档过滤：只跑{scope}{rate_filter}Hz 这一档（跳过其它档；"
+              f"同会话里的其它流照常设置并测量）", flush=True)
     print(f"[编排] 会话数={len(sessions)}，固定流条目数={len(fixed_items)}", flush=True)
 
     # 开启所有待测流 + 伴随流（全程保持 ON）
@@ -578,9 +583,16 @@ def main():
     summaries = []
 
     for si, items in enumerate(sessions):
-        # 指定采样率档时，跳过不含该档的会话
-        if rate_filter and all(it["rate"] != rate_filter for it in items):
-            continue
+        # 指定采样率档时，跳过不含该档的会话；
+        # 同时指定了流时，只保留「该流恰好为该档」的会话，
+        # 该会话内其它流仍按脚本编排的档位一起设置并测量。
+        if rate_filter:
+            if stream_filter:
+                matched = any(it["stream"] == stream_filter and it["rate"] == rate_filter for it in items)
+            else:
+                matched = any(it["rate"] == rate_filter for it in items)
+            if not matched:
+                continue
         # 本会话要测的档：可设置流的新档 + 第 0 次会话的固定流
         targets = list(items)
         if si == 0:
@@ -687,8 +699,14 @@ def main():
         t_start = time.time()
         t_end = t_start + MEASURE_SECONDS
         print(f"[采集] 预热结束，正式采集 {MEASURE_SECONDS}s ...", flush=True)
-        while time.time() < t_end:
-            time.sleep(0.05)
+        interrupted = False
+        try:
+            while time.time() < t_end:
+                time.sleep(0.05)
+        except KeyboardInterrupt:
+            interrupted = True
+            t_end = time.time()  # 以实际中断时刻为窗口终点，统计分母用已采集时长
+            print(f"\n[中断] 收到 Ctrl+C，提前结束本会话采集（已采 {t_end - t_start:.1f}s），继续收尾统计...", flush=True)
 
         try:
             sensor.stopDataNotification()
@@ -725,29 +743,41 @@ def main():
                 continue
             win_dur = t_end - t_start
             denom = win_dur
-            actual = unique / denom
+            # 主判定口径：实收每通道样本数（delivered/ch）÷ host 窗口。
+            # 不用 unique(跨度) 作分子——sampleIndex 清零/跳变会把 unique 虚高，
+            # 把「索引异常」误判成「采样率超差」（如 QUAT 索引跳变曾虚报 201Hz）。
+            recv_per_ch = (delivered / ch) if ch else 0
+            actual = recv_per_ch / denom
+            actual_idx = unique / denom  # 索引跨度口径，仅作对照（索引异常时会虚高）
             session_rates[it["stream"]] = (actual, it["expected"], unique)
             dev = abs(actual - it["expected"]) / it["expected"] if it["expected"] > 0 else float("inf")
             ok = dev <= SAMPLE_RATE_TOLERANCE
             print(f"[结果] {it['label']} 期望={it['expected']}Hz, 实际≈{actual:.3f}Hz 偏差={dev:.3%} "
-                  f"(唯一样本={unique} 投递样本={delivered} 通道={ch} 分母=host窗口={win_dur:.3f}s)", flush=True)
+                  f"(实收每通道={recv_per_ch:.0f} 索引跨度={unique}[≈{actual_idx:.3f}Hz] "
+                  f"通道={ch} 分母=host窗口={win_dur:.3f}s)", flush=True)
             # 丢包检测：包级（SDK lostPackageCount）+ 样本空洞（unique vs 实收每通道）
-            lost_pkts, lost_samples, _u, recv_per_ch = collector.lost_metrics(dt_key)
+            lost_pkts, lost_samples, _u, _recv = collector.lost_metrics(dt_key)
             lost_rate = (lost_samples / _u) if _u else 0.0
             print(f"      [丢包] 包级={lost_pkts} 样本空洞={lost_samples:.0f} "
-                  f"(唯一样本={_u} 实收每通道={recv_per_ch:.0f} 样本丢失率={lost_rate:.3%})", flush=True)
+                  f"(索引跨度={_u} 实收每通道={_recv:.0f} 样本丢失率={lost_rate:.3%})", flush=True)
+            # 索引空洞独立暴露：样本索引不连续（丢包/索引清零跳变）超过容差即单独 FAIL，
+            # 与采样率判定解耦——采样率看实收口径，索引健康度看空洞率。
+            if lost_rate > SAMPLE_RATE_TOLERANCE:
+                summaries.append((f"{it['label']} 样本索引不连续", False,
+                                  f"样本空洞={lost_samples:.0f}（索引跨度={_u} 实收每通道={_recv:.0f}，"
+                                  f"空洞率={lost_rate:.3%}）"))
             # 子流对照：聚合流按各子流单独算采样率，校验是否共享同一时钟（与聚合值对照）
             if it.get("sub_dt_types"):
                 sub_rows = []
                 for sub_dt in it["sub_dt_types"]:
                     su, _sdh, _sda, sdel, sch = collector.result_for(sub_dt)
-                    if su <= 0:
+                    if su <= 0 or not sch:
                         continue
-                    sa = su / denom
+                    sa = (sdel / sch) / denom  # 实收口径，避免子流索引异常污染一致性判定
                     sdev = abs(sa - it["expected"]) / it["expected"] if it["expected"] > 0 else float("inf")
                     sname = getattr(sub_dt, "name", None) or str(sub_dt)
                     sub_rows.append((sname, su, sch, sa, sdev))
-                    print(f"      [子流] {sname} 唯一样本={su} 通道={sch} 实际≈{sa:.3f}Hz 偏差={sdev:.3%}", flush=True)
+                    print(f"      [子流] {sname} 索引跨度={su} 通道={sch} 实际≈{sa:.3f}Hz 偏差={sdev:.3%}", flush=True)
                 if len(sub_rows) >= 2:
                     lo = min(r[3] for r in sub_rows)
                     hi = max(r[3] for r in sub_rows)
@@ -758,8 +788,8 @@ def main():
                           f"极差={spread:.3f}Hz -> {verdict}", flush=True)
                     if not consistent:
                         summaries.append((f"{it['label']} 子流一致性", False,
-                                          f"各子流采样率应一致（极差≤{SAMPLE_RATE_TOLERANCE:.3%}）",
-                                          f"子流速率范围 {lo:.3f}~{hi:.3f}Hz，极差={spread:.3f}Hz"))
+                                          f"各子流采样率应一致（极差≤{SAMPLE_RATE_TOLERANCE:.3%}），"
+                                          f"实测子流速率范围 {lo:.3f}~{hi:.3f}Hz，极差={spread:.3f}Hz"))
             # 口径对比：host 到达时刻差（受 BLE 首尾延迟影响，可能偏高）与设备时间戳（固件自报，仅作参考）
             extra = []
             if dur_host > 0:
@@ -781,7 +811,8 @@ def main():
             else:
                 print("      [漂移] 有效段不足，无法计算", flush=True)
             summaries.append((it["label"], ok,
-                              f"期望={it['expected']}Hz, 实际≈{actual:.3f}Hz 偏差={dev:.3%}（唯一样本={unique}）"))
+                              f"期望={it['expected']}Hz, 实际≈{actual:.3f}Hz 偏差={dev:.3%}"
+                              f"（实收每通道={recv_per_ch:.0f}）"))
 
         # 两流相对时钟偏移：主数据流 vs IMU（仅当本会话同时测到两者时输出）
         primary = session_rates.get(primary_stream)
@@ -800,6 +831,9 @@ def main():
             print(f"      IMU 实际/标称 = {imu_actual:.3f}/{imu_expected:.0f}Hz = {imu_factor:.6f}", flush=True)
             print(f"      相对频偏 = {rel:+.6f}（{rel_ppm:+.0f} ppm，{direction}）", flush=True)
             print(f"      采集 {(t_end - t_start):.0f}s 累积错位 ≈ {abs(shift):.2f}s", flush=True)
+
+        if interrupted:
+            break
 
     # 清理
     for s in streams_to_enable:

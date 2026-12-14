@@ -33,7 +33,7 @@ Automation/
 │
 ├── device_specs/            # 每型号一份规格（单一事实来源，期望基线）
 │   ├── __init__.py
-│   ├── cerelax_pro.py  gforce_ultra.py  gforce_max.py  gforce_oct_plus.py
+│   ├── cerelax_pro.py  gforce_ultra_e.py  gforce_max_e.py  gforce_oct_plus.py
 │   ├── ob3000.py  ob5000.py  ob6000a.py  ob6000c.py  rehab_arm.py
 │
 ├── Generalized/             # spec 驱动的通用自动化脚本（跨型号复用）

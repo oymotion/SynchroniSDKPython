@@ -25,7 +25,7 @@
 
 命名说明（勿混用）：
   - 本文件 streams 的 key 采用 setParam/getParam 开关 key（NTF_GFORCE_ACC 等），
-    与 gforce_ultra / cerelax_pro 的 spec 一致。
+    与 gforce_ultra_e / cerelax_pro 的 spec 一致。
   - 数据流类型标识（getDataType() 返回值）为 DataType.NTF_ACC / NTF_GYRO /
     NTF_EULER_DATA / NTF_QUATERNION / NTF_MAG_ANGLE_DATA，是另一套命名。
 """
@@ -56,6 +56,14 @@ SPEC = {
         "NTF_SPO2":         {"supported": False, "channels": 0},   # Spo2ChannelCount=0
     },
 
+    # ===== NTF_IMU 聚合流的子通道组成（无独立 NTF_IMU 数据类型，按四路独立投递）=====
+    "imu_sub_channels": {
+        "AccChannelCount":   3,   # 加速度 3 轴
+        "GyroChannelCount":  3,   # 陀螺仪 3 轴
+        "EulerChannelCount": 3,   # 欧拉角 3 轴
+        "QuatChannelCount":  4,   # 四元数 4 分量
+    },
+
     # ===== 滤波开关（FILTER_* 支持 ON/OFF）=====
     "filters": {
         "FILTER_50HZ": True,   # 50Hz 工频陷波
@@ -77,6 +85,9 @@ SPEC = {
         "IMU_SAMPLE_RATE": {
             "rates": ["50"], "default": "50",
             "stream": "NTF_IMU", "settable": True, "co_stream": "NTF_EEG",
+            # 无 NTF_IMU 独立数据类型：IMU 数据按 acc/gyro/euler/quat 四路 DataType 投递，
+            # 采样率统计需聚合这四路（与 DeviceInfo.ImuChannelCount=13 一致）。
+            "sub_streams": ["NTF_ACC", "NTF_GYRO", "NTF_EULER_DATA", "NTF_QUATERNION"],
         },
         "IMPEDANCE": {
             "rates": ["1"], "default": "1",

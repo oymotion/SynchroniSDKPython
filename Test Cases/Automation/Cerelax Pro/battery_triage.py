@@ -37,10 +37,10 @@ import common
 from common import _identity_of, scan_and_match, resolve_target_identity
 
 # ---- 排查参数（按需修改）----
-OBSERVE_SECONDS = 120        # 起流后监测时长（秒）；怀疑低电量触发可调大
-MONITOR_INTERVAL = 2         # 主动 getBatteryLevel 间隔（秒）
+OBSERVE_SECONDS = common.env_int("OBSERVE_SECONDS", 120)        # 起流后监测时长（秒）；怀疑低电量触发可调大
+MONITOR_INTERVAL = common.env_int("MONITOR_INTERVAL", 2)         # 主动 getBatteryLevel 间隔（秒）
 READY_TIMEOUT = 15           # connect 后等待 Ready 超时（秒）
-POWER_DROP_THRESHOLD = 20    # 掉电判定：相邻读数下降 >= 20%
+POWER_DROP_THRESHOLD = common.env_int("POWER_DROP_THRESHOLD", 20)    # 掉电判定：相邻读数下降 >= 20%
 
 # 充电状态探测候选 key（SDK 若无此能力，getParam 会返回 Error，仅记录）
 CHARGE_PROBE_KEYS = [

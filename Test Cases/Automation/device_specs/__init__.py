@@ -6,7 +6,7 @@
 
 关联方式：
   config.py 的 MODEL_SPEC 映射 name_prefix -> spec 文件名（不含 .py 后缀），
-  例如 {"gForceUltra": "gforce_ultra"}。测试脚本通过 common.load_spec() 读取。
+  例如 {"gForceUltra-E": "gforce_ultra_e"}。测试脚本通过 common.load_spec() 读取。
 
 新增一个设备型号的步骤（不再逐次询问）：
   1. 在本目录复制一份已有 spec，改文件名与 SPEC 内容；

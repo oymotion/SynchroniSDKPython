@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import sys, time, traceback, asyncio
 from sensor import *
+import common
 
 
 def main():
@@ -10,13 +11,9 @@ def main():
     for d in devices:
         print("found:", d.Name, d.Address, flush=True)
 
-    target = None
-    for d in devices:
-        if d.Name and d.Name.startswith("gForceUltra"):
-            target = d
-            break
+    target = common.match_target(devices)
     if target is None:
-        print("no gForceUltra target", flush=True)
+        print("未匹配到目标设备", flush=True)
         ctrl.terminate()
         return
 

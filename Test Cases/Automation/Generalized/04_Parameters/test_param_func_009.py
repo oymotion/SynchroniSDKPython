@@ -21,7 +21,7 @@ def main():
     print("  - 说明：本设备非 NeuCir 设备，NEUCIR_SET_MODE / NEUCIR_APP_CONTROL 不适用。", flush=True)
     print("  - 处理：不执行，仅记录。", flush=True)
 
-    print("\n结论: 不适用（SKIP）", flush=True)
+    print("\n结论: SKIP", flush=True)
 
 
 if __name__ == "__main__":

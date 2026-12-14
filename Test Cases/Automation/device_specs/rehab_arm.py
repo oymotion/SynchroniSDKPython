@@ -35,7 +35,7 @@ DeviceInfo 声明支持的能力（ChannelCount>0）：
   - 磁力计无独立 setParam 开关（`NTF_MAG` 返回 Not supported）；磁力计随 `NTF_IMU`
     聚合开关起停（`setParam("NTF_IMU","OFF")`→OK，MAG 与 ACC/GYRO/EULER/QUAT 一起停）。
   - 无 NTF_IMU(0x13) 独立数据类型投递：IMU 数据按 acc/gyro/euler/quat 四路 DataType
-    独立投递（与 gForceMax/gForceUltra 新固件一致），DeviceInfo.ImuChannelCount=13 是聚合声明。
+    独立投递（与 gForceMax-E/gForceUltra-E 新固件一致），DeviceInfo.ImuChannelCount=13 是聚合声明。
   - 角度(1ch/250Hz) 与磁力计(3ch/10Hz) 为独立流，不并入 IMU 聚合（13 = 3+3+3+4）。
   - 纯运动/姿态设备：无 EMG/EEG/ECG/PPG/SpO2/呼吸/阻抗/手势（均 ChannelCount=0）。
   - 角度：单位 deg（度），量程约 [锐角值, 180°]：展开（伸直）≈180° 为上限，屈起≈某锐角值
@@ -55,7 +55,7 @@ SPEC = {
     # supported=True 表示该数据流应存在并产出数据；channels 为期望通道数。
     # supported=False 表示该数据流不应存在（DeviceInfo 对应 ChannelCount==0）。
     # 注意：本型号以 DataType 枚举名（NTF_ACC/NTF_ANGLE_DATA 等）作为流键，
-    #   与 gForceUltra/gForceMax 用参数 key（NTF_GFORCE_*）不同——因为 probe 观测到
+    #   与 gForceUltra-E/gForceMax-E 用参数 key（NTF_GFORCE_*）不同——因为 probe 观测到
     #   的实际 DataType 就是这些枚举名。
     "streams": {
         "NTF_ACC":          {"supported": True,  "channels": 3},   # 加速度 3 轴，50Hz

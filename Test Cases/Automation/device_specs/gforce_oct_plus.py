@@ -9,8 +9,7 @@
 
 数据来源（实测固化，2026-11-06，设备 80AF，probe_device.py 三层探测）：
   - DeviceName = 'gForceOct+(80AF)'；MAC = BC:93:2A:3F:80:AF
-  - ModelName = 'gForceUltra'（固件仍上报 gForceUltra，仅广播名区分 gForceOct+，
-    故 spec 加载靠 name_prefix，不依赖 ModelName）
+  - ModelName = 'gForceOct+'
   - Hardware 1.44，Firmware V1.0.1_2026-10-20_c1ba856，SDK 1.4.4
   - EmgChannelCount = 8；ImpeChannelCount = 8（8 电极接触检测）
   - ImuChannelCount = 13 = acc(3) + gyro(3) + euler(3) + quat(4)
@@ -22,7 +21,7 @@
     不放进 sample_rates：测 EMG 高采样率时需 setParam("NTF_GEST","OFF") 关闭手势流
     （芯片算力已知限制，EMG 与 GEST 采样冲突），若进测量集合会在被关后测不到数据而误判 FAIL。
 
-关键差异（与 gForceMax / 最新版 gForceUltra 同源，能力完全对齐）：
+关键差异（与 gForceMax-E / gForceUltra-E 同源，能力完全对齐）：
   - 无 NTF_GFORCE_ACC/GYRO/EULER/QUAT 独立开关（getParam 全部 Error: Not supported），
     acc/gyro/euler/quat 统一打包进 NTF_IMU 聚合流（13 通道，单一开关）。
   - 起流后 IMU 按 acc/gyro/euler/quat 四路 DataType 投递（NTF_ACC / NTF_GYRO /
@@ -63,7 +62,7 @@ SPEC = {
     },
 
     # ===== NTF_IMU 聚合流的子通道组成（无独立开关，统一由 NTF_IMU 控制）=====
-    # 与 gForceMax / 最新版 gForceUltra 一致：IMU 为 13 轴（acc3+gyro3+euler3+quat4），
+    # 与 gForceMax-E / gForceUltra-E 一致：IMU 为 13 轴（acc3+gyro3+euler3+quat4），
     # 只有一个 NTF_IMU 开关。
     "imu_sub_channels": {
         "AccChannelCount":   3,   # 加速度 3 轴

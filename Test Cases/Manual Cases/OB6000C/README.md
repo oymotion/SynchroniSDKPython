@@ -1,6 +1,6 @@
 # OB6000C 脑电传感器 SDK 测试用例（总览）
 
-本目录针对 **OB6000C 脑电传感器**，参照 gForceUltra 测试结构和 SDK 测试计划，按模块拆分为多个用例文件。每个用例统一标注：测试目的、流程与逻辑、预期结果、有效性说明、是否可自动化、人工介入。用例 ID 沿用测试计划，便于追溯。
+本目录针对 **OB6000C 脑电传感器**，参照 gForceUltra-E 测试结构和 SDK 测试计划，按模块拆分为多个用例文件。每个用例统一标注：测试目的、流程与逻辑、预期结果、有效性说明、是否可自动化、人工介入。用例 ID 沿用测试计划，便于追溯。
 
 ## 设备信息
 
@@ -10,7 +10,7 @@
 | 广播名前缀 | `OB` |
 | 类型归属 | OB 命名设备 / EEG 设备 |
 | 核心能力 | NTF_EEG（脑电）、EEG_SAMPLE_RATE |
-| SDK 版本 | 1.4.4 |
+| SDK 版本 | 1.5.0 |
 
 ## 能力假设（连接后用 getDeviceInfo() 确认）
 
@@ -18,25 +18,25 @@
 
 | 能力 | 判定字段（DeviceInfo） | 假设 | 状态 |
 |------|------------------------|------|------|
-| 脑电 EEG | `EegChannelCount > 0` | 支持（核心） | 待确认 |
-| 心电 ECG | `EcgChannelCount > 0` | 可能支持 | 待确认 |
-| 加速度 ACC | `AccChannelCount > 0` | 可能支持 | 待确认 |
-| 陀螺仪 GYRO | `GyroChannelCount > 0` | 可能支持 | 待确认 |
-| 欧拉角 Euler | `EulerChannelCount > 0` | 可能支持 | 待确认 |
-| 四元数 Quat | `QuatChannelCount > 0` | 可能支持 | 待确认 |
-| 聚合 IMU（NTF_IMU） | `ImuChannelCount > 0` | 不支持（仅新 EMG） | 待确认 |
-| 肌电 EMG | `EmgChannelCount > 0` | 不支持（脑电设备） | 待确认 |
-| 手势 GEST | 起流后看 NTF_GEST | 不支持（脑电设备） | 待确认 |
-| 磁角度 MAG_ANGLE | `MagAngleChannelCount > 0` | 待确认 | 待确认 |
-| 阻抗 IMPEDANCE | `ImpeChannelCount > 0` | 待确认 | 待确认 |
-| PPG/SpO2 | `PpgChannelCount`/`Spo2ChannelCount > 0` | 待确认 | 待确认 |
-| 呼吸 BRTH | `BrthChannelCount > 0` | 待确认 | 待确认 |
+| 脑电 EEG | `EegChannelCount > 0` | 支持（32 通道，核心） | 适用 |
+| 心电 ECG | `EcgChannelCount > 0` | 不支持 | 不支持 |
+| 加速度 ACC | `AccChannelCount > 0` | 支持（3 通道） | 适用 |
+| 陀螺仪 GYRO | `GyroChannelCount > 0` | 支持（3 通道） | 适用 |
+| 欧拉角 Euler | `EulerChannelCount > 0` | 支持（3 通道） | 适用 |
+| 四元数 Quat | `QuatChannelCount > 0` | 支持（4 通道 wxyz） | 适用 |
+| 聚合 IMU（NTF_IMU） | `ImuChannelCount > 0` | 支持（13 通道 = acc3+gyro3+euler3+quat4） | 适用 |
+| 肌电 EMG | `EmgChannelCount > 0` | 不支持（脑电设备） | 不支持 |
+| 手势 GEST | 起流后看 NTF_GEST | 不支持（脑电设备） | 不支持 |
+| 磁角度 MAG_ANGLE | `MagAngleChannelCount > 0` | 不支持（无磁力计） | 不支持 |
+| 阻抗 IMPEDANCE | `ImpeChannelCount > 0` | 支持（32 通道电极接触检测） | 适用 |
+| PPG/SpO2 | `PpgChannelCount`/`Spo2ChannelCount > 0` | 不支持 | 不支持 |
+| 呼吸 BRTH | `BrthChannelCount > 0` | 不支持 | 不支持 |
 
-> 与 gForceUltra 的关键差异：OB6000C 是 EEG 脑电设备，**不支持 EMG/GEST**，**不支持 NTF_GFORCE_*/NTF_IMU**。核心参数为 `EEG_SAMPLE_RATE`（gForceUltra 不适用）。
+> 与 gForceUltra-E 的关键差异：OB6000C 是 EEG 脑电设备，**不支持 EMG/GEST/ECG/PPG/SpO2/BRTH/MAG_ANGLE**，但**支持 NTF_GFORCE_ACC/GYRO/EULER/QUAT 独立开关与 NTF_IMU 聚合（13 通道）**。核心采样率参数为 `EEG_SAMPLE_RATE`（250，唯一）与 `IMU_SAMPLE_RATE`（50，唯一）。
 
 ## 环境与前置条件
 
-- Python 3.10~3.14，`sensor-sdk==1.4.4`（`pip install --upgrade sensor-sdk`）。
+- Python 3.10~3.14，`sensor-sdk==1.5.0`（`pip install --upgrade sensor-sdk`）。
 - 蓝牙开启（bleak 后端）或 dongle 已绑定（bumble 后端，`checkSetupDongle()` 返回 `OK`）。
 - 设备上电、在扫描范围内、广播名以 `OB` 开头。
 - 每个脚本结束调用 `SensorControllerInstance.terminate()`；Ctrl+C 异常路径也需调用。

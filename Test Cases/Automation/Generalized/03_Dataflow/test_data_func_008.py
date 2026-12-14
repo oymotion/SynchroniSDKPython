@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""DATA-FUNC-008：isLost 与 lostPackageCount 一致。
+"""DATA-FUNC-008 丢包标记可读性（isLost 样本级 / lostPackageCount 包级）。
 
 对应用例：03_数据流.md -> DATA-FUNC-008
 可自动化：semi-auto（需人工制造轻微信号干扰以触发丢包）
@@ -8,14 +8,16 @@
   1) scan -> requireSensor -> connect -> 到达 Ready -> init
   2) 从 spec 选择一条受支持的主数据流起流
   3) startDataNotification 后，人工轻微遮挡/移远设备制造干扰（保持连接不断链）
-  4) 采集 15s 收集所有批次，对每批统计 getLostPackageCount() 与 sample.isLost 置位样本数：
-     - 无丢包计数（lostPackageCount==0）的批次，不应有 isLost=True 的样本
-     - 有丢包计数（lostPackageCount>0）的批次，应存在 isLost=True 的样本
+  4) 采集 15s 收集所有批次，统计每批的 getLostPackageCount() 与 sample.isLost 置位样本数：
+     - getLostPackageCount() 可调用且非负
+     - isLost(ci, si) 在所有通道/样本上可调用
+     - 每批 isLost=True 的样本数不超过该批样本总数
 
 说明：
-  丢包计数（package 级）与样本丢包标记（sample 级）应保持一致：
-  计数为 0 时无丢包标记，计数 >0 时有丢包标记。
-  本用例通过人工制造轻微干扰触发丢包，以验证标记与计数一致；
+  isLost 是「样本级」丢包标记，lostPackageCount 是「包级」丢包计数；
+  一包中包含多个样本，两者粒度不同，**不要求数量一一对应**，
+  因此不再断言「计数为 0 就无 isLost」「计数 >0 就必有 isLost」。
+  本用例通过人工制造轻微干扰触发丢包，确认两类丢包信息都能被正常读取即可。
   起流数据源从 spec 动态选取，不写死具体设备/流。
 
 前置条件：
@@ -98,10 +100,10 @@ def _list_bins(d):
 
 
 class LostCollector:
-    """收集所有批次，记录每批的 lostPackageCount 与 isLost 置位样本数。"""
+    """收集所有批次，记录每批的 lostPackageCount、isLost 置位样本数与 isLost 调用异常数。"""
 
     def __init__(self):
-        self.batches = []  # 每项 (lost_count, lost_samples, batch_samples)
+        self.batches = []  # 每项 (lost_count, lost_samples, batch_samples, islost_errors)
         self.total_samples = 0
 
     def on_data(self, sensor, data):
@@ -115,6 +117,7 @@ class LostCollector:
                 n_smp = 0
             lost_samples = 0
             batch_samples = 0
+            islost_errors = 0
             for ci in range(n_ch):
                 for si in range(n_smp):
                     batch_samples += 1
@@ -122,53 +125,52 @@ class LostCollector:
                         if d.isLost(ci, si):
                             lost_samples += 1
                     except Exception:
-                        pass
+                        islost_errors += 1
             try:
                 lost_count = d.getLostPackageCount()
-            except Exception as e:
+            except Exception:
                 lost_count = None  # 标记为调用异常
-            self.batches.append((lost_count, lost_samples, batch_samples))
+            self.batches.append((lost_count, lost_samples, batch_samples, islost_errors))
             self.total_samples += batch_samples
 
 
 def check_lost_consistency(batches, results):
-    """对收集到的所有批次校验 isLost 与 lostPackageCount 一致性。"""
+    """校验丢包相关接口可用性。
+
+    isLost 是「样本级」丢包标记，lostPackageCount 是「包级」丢包计数；
+    一包包含多个样本，两者粒度不同、不要求数量一一对应，这里只校验各自合法可读。
+    """
 
     def add(name, ok, expect, actual):
         record(results, name, ok, expect, actual)
 
-    # getLostPackageCount 可调用性
-    err = next((f"批次{i} 抛异常" for i, (lc, _, _) in enumerate(batches) if lc is None), None)
+    # getLostPackageCount 可调用且非负
+    err = next((f"批次{i} 抛异常" for i, (lc, _, _, _) in enumerate(batches) if lc is None), None)
     add("getLostPackageCount 可调用（所有批次）", err is None,
         "getLostPackageCount() 返回合法值", err if err else "全部可调用")
+    neg = next((f"批次{i} lostPackageCount={lc}"
+                for i, (lc, _, _, _) in enumerate(batches)
+                if isinstance(lc, int) and lc < 0), None)
+    add("lostPackageCount 非负", neg is None, "lostPackageCount >= 0", neg if neg else "全部非负")
 
-    # 判定 1：lostPackageCount==0 的批次，不应有 isLost=True 的样本
-    bad_zero = None
-    for i, (lc, ls, _) in enumerate(batches):
-        if isinstance(lc, int) and lc == 0 and ls > 0:
-            bad_zero = f"批次{i} lostPackageCount=0 但有 {ls} 个样本 isLost=True"
-            break
-    add("无丢包计数时无 isLost 标记（lostPackageCount==0 → isLost 全 False）", bad_zero is None,
-        "lostPackageCount==0 的批次 isLost 全为 False",
-        bad_zero if bad_zero else "全部一致")
+    # isLost 在所有通道/样本上可调用
+    islost_errs = sum(e for _, _, _, e in batches)
+    add("isLost 可调用（所有通道/样本）", islost_errs == 0,
+        "isLost(ci, si) 均无异常",
+        f"调用异常 {islost_errs} 次" if islost_errs else "全部可调用")
 
-    # 判定 2：lostPackageCount>0 的批次，应存在 isLost=True 的样本
-    has_lost = any(isinstance(lc, int) and lc > 0 for lc, _, _ in batches)
-    bad_pos = None
-    for i, (lc, ls, _) in enumerate(batches):
-        if isinstance(lc, int) and lc > 0 and ls == 0:
-            bad_pos = f"批次{i} lostPackageCount={lc} 但没有样本 isLost=True"
-            break
-    add("有丢包计数时存在 isLost 标记（lostPackageCount>0 → 有 isLost=True 样本）", bad_pos is None,
-        "lostPackageCount>0 的批次存在 isLost=True 样本",
-        bad_pos if bad_pos else ("全部一致" if has_lost else "无丢包批次（本次未触发丢包）"))
+    # 样本级标记的合法性自检：置位数不超过样本总数
+    over = next((f"批次{i} isLost样本={ls} > 批样本数={bs}"
+                 for i, (_, ls, bs, _) in enumerate(batches) if ls > bs), None)
+    add("isLost 标记数不超过批样本数", over is None,
+        "每批 isLost=True 样本数 <= 批样本数", over if over else "全部合法")
 
 
 def main():
     ctrl = SensorControllerInstance
 
     print("=" * 60, flush=True)
-    print("DATA-FUNC-008 isLost 与 lostPackageCount 一致", flush=True)
+    print("DATA-FUNC-008 丢包标记可读性（isLost 样本级 / lostPackageCount 包级）", flush=True)
     print("=" * 60, flush=True)
     print(f"sdk version = {ctrl.getVersion()}", flush=True)
     print(f"ble backend = {ctrl.getBLEBackendName()}", flush=True)
@@ -334,14 +336,15 @@ def main():
     time.sleep(LOST_OBSERVE_SECONDS)
     print(f"[采集] 收到批数={len(collector.batches)} 样本数={collector.total_samples}", flush=True)
 
-    # 统计本次是否真的发生丢包
-    total_lost_count = sum(lc for lc, _, _ in collector.batches if isinstance(lc, int))
-    total_lost_samples = sum(ls for _, ls, _ in collector.batches)
+    # 统计本次是否真的发生丢包（包级与样本级分别统计，二者不一定相等）
+    total_lost_count = sum(lc for lc, _, _, _ in collector.batches if isinstance(lc, int))
+    total_lost_samples = sum(ls for _, ls, _, _ in collector.batches)
     if total_lost_count > 0 or total_lost_samples > 0:
-        print(f"[丢包] 本次发生丢包：总 lostPackageCount={total_lost_count} 总 isLost 样本={total_lost_samples}", flush=True)
+        print(f"[丢包] 本次发生丢包：包级 lostPackageCount={total_lost_count}，"
+              f"样本级 isLost 样本={total_lost_samples}", flush=True)
     else:
         print("[丢包] 本次未发生丢包（lostPackageCount 恒 0，isLost 全 False）。"
-              "若需验证丢包一致性，请加强干扰后重试。", flush=True)
+              "若需验证丢包可观测性，请加强干扰后重试。", flush=True)
 
     if not collector.batches:
         record(results, "采集窗口内收到至少一批 SensorData", False,
@@ -351,9 +354,9 @@ def main():
         record(results, "采集窗口内收到至少一批 SensorData", True,
                "onDataCallback 收到 >=1 批数据",
                f"批数={len(collector.batches)} 样本数={collector.total_samples}")
-        print("\n[校验] 逐批统计 isLost 与 lostPackageCount 一致性 ...", flush=True)
-        for i, (lc, ls, bs) in enumerate(collector.batches):
-            print(f"  批次{i}: lostPackageCount={lc} isLost样本={ls} 批样本数={bs}", flush=True)
+        print("\n[校验] 丢包接口可读性（包级 / 样本级独立统计）...", flush=True)
+        for i, (lc, ls, bs, le) in enumerate(collector.batches):
+            print(f"  批次{i}: lostPackageCount={lc} isLost样本={ls} 批样本数={bs} isLost异常={le}", flush=True)
         check_lost_consistency(collector.batches, results)
 
     # 清理

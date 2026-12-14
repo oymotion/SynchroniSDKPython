@@ -35,10 +35,10 @@ import common
 from common import scan_and_match
 
 # ---- 可调参数 ----
-RATES = ["50", "100", "200"]       # IMU 三档采样率
-MEASURE_SECONDS = 600             # 每档正式采集时长（秒）= 10 分钟
+RATES = common.env_list("RATES", ["50", "100", "200"])       # IMU 三档采样率
+MEASURE_SECONDS = common.env_int("MEASURE_SECONDS", 600)             # 每档正式采集时长（秒）= 10 分钟
 SETTLE_SECONDS = 2.0              # setParam 后静置等待设备异步生效
-WARMUP_SECONDS = 10.0             # 起流后预热时长（丢弃起流初期不稳定样本）
+WARMUP_SECONDS = common.env_float("WARMUP_SECONDS", 10.0)             # 起流后预热时长（丢弃起流初期不稳定样本）
 READY_TIMEOUT = 15                # 连接后等待 Ready 超时（秒）
 FIRST_DATA_TIMEOUT = 10           # 起流后等待首批数据超时（秒）
 SAMPLE_RATE_TOLERANCE = 0.001     # 采样率偏差容差 ±0.1%

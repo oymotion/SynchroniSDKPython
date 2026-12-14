@@ -53,16 +53,16 @@ import config
 import common
 from common import _identity_of, scan_and_match
 
-MIN_DURATION_SECONDS = 5 * 3600  # 最小运行时长（秒），默认 5 小时
-LOW_BATTERY_THRESHOLD = 5        # 电量低于该百分比则退出
-CHECK_INTERVAL = 60              # 每 60 秒输出一次状态
+MIN_DURATION_SECONDS = common.env_int("MIN_DURATION_SECONDS", 5 * 3600)  # 最小运行时长（秒），默认 5 小时
+LOW_BATTERY_THRESHOLD = common.env_int("LOW_BATTERY_THRESHOLD", 5)        # 电量低于该百分比则退出
+CHECK_INTERVAL = common.env_int("CHECK_INTERVAL", 60)                    # 每 60 秒输出一次状态
 BIN_COMPLETENESS_RATIO = 0.99    # bin 录制时长/实际起流时长 的完整度下界
 STALL_CHECK_CYCLES = 3           # 连续 N 个周期 batches 无增长即判数据停滞
 SAMPLE_DELTA_TOLERANCE = 0.01    # 样本增量波动阈值（±1%），数据量视角的丢包交叉校验
 BASELINE_CYCLES = [3, 4, 5]      # 取这几个周期的样本增量均值作为固定基准（跳过启动期前 2 个周期）
 BASELINE_DISPERSION_TOLERANCE = 0.02  # 基准期（3/4/5 周期）样本增量之间的最大波动阈值（±2%），超过仅告警不退出
 SAMPLE_DROP_TOLERANCE = 0.05     # 样本增量大幅波动阈值（±5%），与丢包叠加时判为数据质量劣化（仅告警统计）
-RECONNECT_GRACE_SECONDS = 30     # 数据流/设备状态异常后的宽限期（秒），等待自动重连恢复，超时未恢复才退出
+RECONNECT_GRACE_SECONDS = common.env_int("RECONNECT_GRACE_SECONDS", 30)     # 数据流/设备状态异常后的宽限期（秒），等待自动重连恢复，超时未恢复才退出
 GRACE_POLL_INTERVAL = 5          # 宽限期内的轮询间隔（秒），尽快感知数据流恢复
 
 
@@ -164,6 +164,11 @@ class DataCounter:
         self.samples = 0
         self.calls = 0          # onDataCallback 被调用的次数（诊断：区分"没回调"还是"空回调"）
         self.lock = threading.Lock()
+        # 索引/零帧观测：记录各流 sampleIndex 是否连续、是否出现全零样本
+        self.last_index = {}    # dt -> 上一批最后一个 sampleIndex
+        self.idx_anomaly = {}   # dt -> 索引非连续次数
+        self.max_jump = {}      # dt -> 最大索引跳变量
+        self.zero_samples = {}  # dt -> 全零样本数
 
     def __call__(self, sensor, data):
         items = data if isinstance(data, list) else [data]
@@ -180,10 +185,40 @@ class DataCounter:
                 if n_ch <= 0 or n_smp <= 0:
                     continue
                 self.samples += n_ch * n_smp
+                try:
+                    dt = it.getDataType()
+                    i0 = it.getSampleIndex(0, 0)
+                    i1 = it.getSampleIndex(0, n_smp - 1)
+                except Exception:
+                    continue
+                if i0 is None or i1 is None:
+                    continue
+                # 索引连续性：正常应满足 i0 == 上批末尾 + 1
+                prev_last = self.last_index.get(dt)
+                if prev_last is not None and i0 != prev_last + 1:
+                    self.idx_anomaly[dt] = self.idx_anomaly.get(dt, 0) + 1
+                    jump = abs(i0 - (prev_last + 1))
+                    if jump > self.max_jump.get(dt, 0):
+                        self.max_jump[dt] = jump
+                self.last_index[dt] = i1
+                # 全零样本：所有通道首个样本 raw 均为 0（设备丢包后曾出现全零四元数帧）
+                # 只检查 IMU 四路，避免 EMG 静默期真实 0 值造成误报
+                if dt in (DataType.NTF_ACC, DataType.NTF_GYRO,
+                          DataType.NTF_EULER_DATA, DataType.NTF_QUATERNION):
+                    try:
+                        if all(it.getRawData(c, 0) == 0 for c in range(n_ch)):
+                            self.zero_samples[dt] = self.zero_samples.get(dt, 0) + n_smp
+                    except Exception:
+                        pass
 
     def snapshot(self):
         with self.lock:
             return self.batches, self.samples, self.calls
+
+    def anomaly_snapshot(self):
+        """返回 (索引非连续次数 dict, 最大跳变 dict, 全零样本数 dict)。"""
+        with self.lock:
+            return dict(self.idx_anomaly), dict(self.max_jump), dict(self.zero_samples)
 
 
 class LostSampleTracker:
@@ -584,6 +619,33 @@ def main():
     except Exception as e:
         print(f"[采样率] setParam('{primary_key}', '{primary_rate}') 抛异常 {type(e).__name__}: {e}", flush=True)
 
+    # 显式打开 spec 声明的全部数据流（不依赖设备上电默认值，保证负载与采样率测试一致）
+    for stream_key, stream_cfg in (spec.get("streams") or {}).items():
+        if not stream_cfg.get("supported") or not stream_cfg.get("channels"):
+            continue
+        if stream_key == "NTF_GEST":
+            continue  # 手势流稍后单独关闭
+        try:
+            sret_on = sensor.setParam(stream_key, "ON")
+            print(f"[数据流] setParam('{stream_key}', 'ON') -> {sret_on!r}", flush=True)
+        except Exception as e:
+            print(f"[数据流] setParam('{stream_key}', 'ON') 抛异常: {type(e).__name__}: {e}", flush=True)
+
+    # IMU 采样率同样拉到 spec 最高档（丢包/全零帧现象只在 IMU 高采样率 + EMG 最高档同跑时出现）
+    imu_entry = sample_rates.get("IMU_SAMPLE_RATE") or {}
+    if imu_entry.get("settable", True) and imu_entry.get("rates"):
+        try:
+            imu_rate = max(imu_entry["rates"], key=lambda r: int(r))
+        except (TypeError, ValueError):
+            imu_rate = imu_entry["rates"][-1]
+        try:
+            imu_ret = sensor.setParam("IMU_SAMPLE_RATE", imu_rate)
+            print(f"[采样率] setParam('IMU_SAMPLE_RATE', '{imu_rate}') -> {imu_ret!r}", flush=True)
+        except Exception as e:
+            print(f"[采样率] setParam('IMU_SAMPLE_RATE', '{imu_rate}') 抛异常: {type(e).__name__}: {e}", flush=True)
+    else:
+        print("[采样率] spec 未声明可设置的 IMU_SAMPLE_RATE，跳过", flush=True)
+
     # 关闭 GEST 手势流（仅当 spec 声明该流支持时）
     if (spec.get("streams") or {}).get("NTF_GEST", {}).get("supported"):
         try:
@@ -664,6 +726,7 @@ def main():
     baseline_samples = None  # 样本增量基准（第 3/4/5 个周期均值确定）
     prev_samples = 0         # 上一周期累计样本数
     prev_lost_events = 0     # 上一周期累计 LOST SAMPLE 事件数
+    prev_anom_sig = None     # 上一周期索引/零帧异常签名（只在变化时打印，避免每周期刷屏）
     cycle_index = 0          # 周期计数（第 1/2 周期为启动期跳过，第 3/4/5 周期定基准，第 6 周期起校验）
     baseline_window = []     # 用于计算基准的样本增量（第 3/4/5 个周期）
     drop_loss_cycles = 0     # 累计「样本增量波动>5% 且出现新的丢样本事件」的周期数（即最终报告的「严重丢包」次数，仅计数不退出）
@@ -821,6 +884,24 @@ def main():
                 stall_cycles = 0
             last_batches = batches
 
+            # ---- 索引/零帧异常（设备丢包后曾输出 sampleIndex=0 且四通道全零的四元数帧）----
+            idx_anom, max_jump, zero_samples = counter.anomaly_snapshot()
+            anom_sig = (tuple(sorted(idx_anom.items())), tuple(sorted(zero_samples.items())))
+            if anom_sig != prev_anom_sig:
+                prev_anom_sig = anom_sig
+                if idx_anom or zero_samples:
+                    bits = []
+                    for dt, c in sorted(idx_anom.items(), key=lambda kv: -kv[1]):
+                        bits.append(f"{getattr(dt, 'name', dt)}索引跳变{c}次(最大{max_jump.get(dt, 0)})")
+                    for dt, c in sorted(zero_samples.items(), key=lambda kv: -kv[1]):
+                        bits.append(f"{getattr(dt, 'name', dt)}全零样本{c}个")
+                    warn = "索引/零帧异常: " + "；".join(bits)
+                    print(f"[告警] {warn}", flush=True)
+                    try:
+                        ctrl.log(f"[Longevity] {warn}", "W")
+                    except Exception as e:
+                        print(f"[告警] ctrl.log 抛异常 {type(e).__name__}: {e}", flush=True)
+
             lost_worst_s = f"{lost_worst:.4f}%" if isinstance(lost_worst, (int, float)) else "N/A"
             print(f"[状态][pid={os.getpid()}] {_fmt_hms(elapsed)}  电量={power}%  数据={batches}批/{samples}样本  "
                   f"回调={calls}次  LOST_SAMPLE事件={lost_events}次  最差丢样本率={lost_worst_s}", flush=True)
@@ -863,6 +944,15 @@ def main():
             print(f"    - {lost_tracker.type_name(t)}: 丢样本率 {pct_s}，累计丢 {s.get('total')} 样本", flush=True)
     else:
         print(f"  丢样本统计: 0 次 LOST SAMPLE 事件（无丢样本）", flush=True)
+    idx_anom, max_jump, zero_samples = counter.anomaly_snapshot()
+    if idx_anom or zero_samples:
+        print(f"  索引/零帧异常: 索引跳变 {sum(idx_anom.values())} 次，全零样本 {sum(zero_samples.values())} 个", flush=True)
+        for dt, c in sorted(idx_anom.items(), key=lambda kv: -kv[1]):
+            print(f"    - {getattr(dt, 'name', dt)}: 索引跳变 {c} 次（最大跳变 {max_jump.get(dt, 0)}）", flush=True)
+        for dt, c in sorted(zero_samples.items(), key=lambda kv: -kv[1]):
+            print(f"    - {getattr(dt, 'name', dt)}: 全零样本 {c} 个", flush=True)
+    else:
+        print("  索引/零帧异常: 无", flush=True)
     if have_bin:
         print(f"  bin 有效性: {'有效' if bin_valid else '无效'}", flush=True)
         if bin_complete is None:

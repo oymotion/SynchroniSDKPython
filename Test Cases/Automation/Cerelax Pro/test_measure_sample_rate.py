@@ -49,9 +49,9 @@ import config
 import common
 from common import scan_and_match
 
-MEASURE_SECONDS = 1800          # 每次会话正式采集时长（秒）
+MEASURE_SECONDS = common.env_int("MEASURE_SECONDS", 1800)          # 每次会话正式采集时长（秒）
 SETTLE_SECONDS = 2.0           # setParam 后等待设备异步生效的静置时长
-WARMUP_SECONDS = 10.0          # 起流后预热时长（丢弃起流初期不稳定样本）
+WARMUP_SECONDS = common.env_float("WARMUP_SECONDS", 10.0)          # 起流后预热时长（丢弃起流初期不稳定样本）
 READY_TIMEOUT = 15             # 连接后等待 Ready 超时（秒）
 FIRST_DATA_TIMEOUT = 10        # 起流后等待首批数据超时（秒）
 SAMPLE_RATE_TOLERANCE = 0.001  # 采样率偏差容差 ±0.1%（千分之一）

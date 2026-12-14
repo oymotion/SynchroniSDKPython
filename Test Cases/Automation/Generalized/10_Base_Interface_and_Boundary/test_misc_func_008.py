@@ -150,6 +150,16 @@ def main():
     record(results, "spec model 存在且非空", model_ok,
            "spec['model'] 为非空字符串", f"model = {model!r}")
 
+    # 检查：getDeviceInfo().ModelName 须与 spec["model"] 一致（固件上报型号名与 spec 对齐）
+    info = sensor.getDeviceInfo() or sensor.fetchDeviceInfo(3000)
+    model_name = (getattr(info, "ModelName", "") or "").strip()
+    model_eq = model_ok and bool(model_name) and model_name == model
+    print(f"[检查] DeviceInfo.ModelName = {model_name!r}（期望 {model!r}）"
+          f"{'OK' if model_eq else 'FAIL'}", flush=True)
+    record(results, "ModelName 与 spec model 一致", model_eq,
+           f"ModelName == {model!r}",
+           f"ModelName={model_name!r} spec={model!r}")
+
     # 数据流能力：遍历 spec["streams"]，supported=True 且 channels>0 记为支持，否则 SKIP
     print("\n[数据流能力] spec['streams']:", flush=True)
     for stream_key, cap in (spec.get("streams") or {}).items():

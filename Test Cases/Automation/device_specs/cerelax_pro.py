@@ -22,6 +22,8 @@
   getParam('NTF_XXX') 对几乎全部 key 都返回 'ON'（仅 NTF_PPG_RAW 返回 Error），
   但 'ON' 只表示参数开关被设备接受，不等于该流有数据。
   本文件以 DeviceInfo 的 ChannelCount 为准：ChannelCount > 0 才算支持。
+  NTF_GFORCE_ACC/GYRO 无独立开关（getParam 返回 Error: Not supported），
+  acc/gyro 统一打包进 NTF_IMU 聚合流（能力见 imu_sub_channels）。
 """
 
 SPEC = {
@@ -32,12 +34,15 @@ SPEC = {
 
     # ===== 数据流能力（对应 DeviceInfo 的 ChannelCount 期望）=====
     # supported=True 表示该数据流应存在并产出数据；channels 为期望通道数。
-    # supported=False 表示该数据流不应存在（DeviceInfo 对应 ChannelCount==0）。
+    # supported=False 表示该数据流不应存在（DeviceInfo 对应 ChannelCount==0，
+    #   或该流无独立开关、被打包进其它聚合流）。
+    # 注意：NTF_GFORCE_ACC/GYRO 无独立开关（getParam 返回 Error），acc/gyro 能力
+    #   见 imu_sub_channels，统一由 NTF_IMU 控制。
     "streams": {
         "NTF_EMG":          {"supported": False, "channels": 0},   # EmgChannelCount=0
         "NTF_GEST":         {"supported": False, "channels": 0},   # 头环无手势
-        "NTF_GFORCE_ACC":   {"supported": True,  "channels": 3},   # AccChannelCount=3
-        "NTF_GFORCE_GYRO":  {"supported": True,  "channels": 3},   # GyroChannelCount=3
+        "NTF_GFORCE_ACC":   {"supported": False, "channels": 0},   # 无独立开关（acc 打包进 NTF_IMU）
+        "NTF_GFORCE_GYRO":  {"supported": False, "channels": 0},   # 无独立开关（gyro 打包进 NTF_IMU）
         "NTF_GFORCE_EULER": {"supported": False, "channels": 0},   # EulerChannelCount=0（6 轴无欧拉角）
         "NTF_GFORCE_QUAT":  {"supported": False, "channels": 0},   # QuatChannelCount=0（6 轴无四元数）
         "NTF_IMU":          {"supported": True,  "channels": 6},   # ImuChannelCount=6（acc3+gyro3 聚合）
@@ -48,6 +53,12 @@ SPEC = {
         "NTF_BRTH":         {"supported": False, "channels": 0},   # BrthChannelCount=0
         "NTF_PPG":          {"supported": True,  "channels": 2},   # PpgChannelCount=2
         "NTF_SPO2":         {"supported": True,  "channels": 2},   # Spo2ChannelCount=2
+    },
+
+    # ===== NTF_IMU 聚合流的子通道组成（无独立开关，统一由 NTF_IMU 控制）=====
+    "imu_sub_channels": {
+        "AccChannelCount":  3,   # 加速度 3 轴
+        "GyroChannelCount": 3,   # 陀螺仪 3 轴
     },
 
     # ===== 滤波开关（FILTER_* 支持 ON/OFF）=====

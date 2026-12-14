@@ -2,7 +2,7 @@
 """CTRL-FUNC-005：onDeviceFoundCallback 周期触发。
 
 对应用例：01_控制器与扫描.md -> CTRL-FUNC-005
-可自动化：semi-auto（运行前需人工确认设备在范围内）
+可自动化：auto（设备开机且在范围内即可）
 
 前置条件（运行前请人工准备好）：
   - 主机(电脑)：蓝牙已开启
@@ -40,8 +40,8 @@ def _desc(d):
     return f"{name} {addr}"
 
 
-def _is_target_name(nm):
-    return common._identity_of(nm) in common.TARGET_IDENTITIES
+def _is_target_device(d):
+    return common.identity_of_device(d) in common.TARGET_IDENTITIES
 
 
 def _names(device_list):
@@ -74,12 +74,13 @@ def main():
         return
 
     # 注册回调
-    found_events = []  # (相对秒数, [names])
+    found_events = []  # (相对秒数, [BLEDevice])
     t0 = time.time()
 
     def on_found(device_list):
-        names = _names(device_list)
-        found_events.append((time.time() - t0, names))
+        devs = device_list or []
+        names = _names(devs)
+        found_events.append((time.time() - t0, devs))
         print(f"  [SensorController.onDeviceFoundCallback] t=+{time.time() - t0:.1f}s {len(names)}台 {names}", flush=True)
 
     ctrl.onDeviceFoundCallback = on_found
@@ -120,13 +121,13 @@ def main():
     # 导致回调间隔可能 <2s；严格校验 2~4s 会误判。改为只要能找到待测设备即算通过。
     n = len(found_events)
     intervals = [round(found_events[i][0] - found_events[i - 1][0], 2) for i in range(1, n)]
-    has_target = any(any(_is_target_name(nm) for nm in names) for _, names in found_events)
+    has_target = any(any(_is_target_device(d) for d in devs) for _, devs in found_events)
     print(f"[检查3] 回调触发 {n} 次，间隔 = {intervals}，含目标设备 = {has_target}", flush=True)
     record(results, "onDeviceFoundCallback 能找到待测设备", has_target,
            "回调列表含待测设备（不校验严格 3s 周期）", f"触发 {n} 次，间隔={intervals}，含目标设备={has_target}")
 
     # 检查4：回调列表含 目标设备
-    has_target = any(any(_is_target_name(nm) for nm in names) for _, names in found_events)
+    has_target = any(any(_is_target_device(d) for d in devs) for _, devs in found_events)
     print(f"[检查4] 回调列表含 目标设备 = {has_target}", flush=True)
     record(results, "onDeviceFoundCallback 列表含 目标设备", has_target,
            "回调列表含 Name 以目标设备开头的设备", f"含目标设备={has_target}")
@@ -179,7 +180,7 @@ def main():
                     print(f"[检查] SensorController.stopScan 抛异常 {stop_err}", flush=True)
                 record(results, "SensorController.stopScan 不抛异常（检查5内）", not stop_raised,
                        "SensorController.stopScan 不抛异常", f"抛异常 {stop_err}" if stop_raised else "无异常")
-                still_contains = any(_is_target_name(nm) for _, names in found_events for nm in names)
+                still_contains = any(_is_target_device(d) for _, devs in found_events for d in devs)
                 print(f"[检查5] 连接后回调仍含目标设备 = {still_contains}（预期 False）", flush=True)
                 record(results, "已连接设备不重复推送", not still_contains,
                        "连接目标设备后回调不再含该设备", f"连接后回调含目标设备={still_contains}")

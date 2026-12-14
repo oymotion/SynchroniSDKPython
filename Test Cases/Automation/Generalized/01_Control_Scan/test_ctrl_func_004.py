@@ -2,7 +2,7 @@
 """CTRL-FUNC-004：scan/asyncScan 返回 list[BLEDevice]，发现目标设备。
 
 对应用例：01_控制器与扫描.md -> CTRL-FUNC-004
-可自动化：semi-auto（运行前需人工确认设备在范围内）
+可自动化：auto（设备开机且在范围内即可）
 
 前置条件（运行前请人工准备好）：
   - 主机(电脑)：蓝牙已开启
