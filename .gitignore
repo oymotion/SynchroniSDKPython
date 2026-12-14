@@ -26,9 +26,11 @@ examples/__pycache__/*.pyc
 /Test Cases/Automation/**/e2e_logs/
 /Test Cases/Automation/**/*_logs/
 
-# Dashboard 运行状态与日志
+# Dashboard 运行状态
 /Test Cases/Automation/Dashboard/state/
-/Test Cases/Automation/Dashboard/evidence/
+
+# 运行证据目录（各设备/章节脚本的失败现场截图与日志，不上传）
+**/evidence/
 
 # bin 离线分析工具与缺陷定位报告（本地分析用，不上传）
 /Test Cases/Automation/Bug Verification/Bin_Analysis/
@@ -37,6 +39,5 @@ examples/__pycache__/*.pyc
 /.trae/
 /AGENTS.md
 
-# 工具产物与本地证据（不上传）
+# 工具产物（不上传）
 /.trae-html-share-packages/
-/Test Cases/Automation/Generalized/03_Dataflow/evidence/
