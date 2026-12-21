@@ -69,7 +69,7 @@ def _deny_write(dir_path):
     try:
         subprocess.run(
             ["icacls", dir_path, "/deny", f"{username}:(W)"],
-            capture_output=True, text=True, check=True, timeout=10,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, PYTHONIOENCODING="utf-8"), check=True, timeout=10,
         )
         return True, f"已对 {username} 拒绝写权限"
     except subprocess.CalledProcessError as e:
@@ -86,7 +86,7 @@ def _restore_write(dir_path):
     try:
         subprocess.run(
             ["icacls", dir_path, "/remove", username],
-            capture_output=True, text=True, check=True, timeout=10,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, PYTHONIOENCODING="utf-8"), check=True, timeout=10,
         )
         return True
     except Exception:

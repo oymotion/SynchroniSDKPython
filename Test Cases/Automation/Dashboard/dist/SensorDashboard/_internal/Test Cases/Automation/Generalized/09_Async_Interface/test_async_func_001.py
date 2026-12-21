@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ASYNC-FUNC-001：asyncScan 返回设备列表，与同步 scan 结果一致。
+"""ASYNC-FUNC-001：asyncScan 返回设备列表。
 
 对应用例：09_异步接口.md -> ASYNC-FUNC-001
 可自动化：auto（无需设备连接，仅需蓝牙开启且周围有任意 BLE 设备）

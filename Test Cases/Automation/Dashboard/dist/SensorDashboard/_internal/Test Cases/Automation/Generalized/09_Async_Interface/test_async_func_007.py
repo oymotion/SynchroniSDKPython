@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ASYNC-FUNC-007：asyncGetBatteryLevel 返回 0~100（或 -1），与同步 getBatteryLevel 一致。
+"""ASYNC-FUNC-007：asyncGetBatteryLevel 返回 0~100/-1。
 
 对应用例：09_异步接口.md -> ASYNC-FUNC-007
 可自动化：auto（需待测设备上电在范围内）

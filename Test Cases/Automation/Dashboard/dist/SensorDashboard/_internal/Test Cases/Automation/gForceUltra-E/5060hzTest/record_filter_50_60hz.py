@@ -220,7 +220,7 @@ def _analyze_bin(bin_path, target_freqs):
     worker = os.path.join(AUTOMATION_DIR, "replay_worker.py")
     cmd = [sys.executable, worker, "--bin", bin_path, "--mode", "samples"]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, PYTHONIOENCODING="utf-8"), timeout=180)
         lines = [ln for ln in (proc.stdout or "").splitlines() if ln.strip()]
         if not lines:
             print(f"[分析] 子进程无 stdout，returncode={proc.returncode} stderr={(proc.stderr or '')[:500]}", flush=True)

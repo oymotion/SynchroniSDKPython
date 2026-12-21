@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ASYNC-FUNC-012：asyncMultiStopDataNotification 同时停流多台设备，返回 {mac: bool} 且皆为 True。
+"""ASYNC-FUNC-012：asyncMultiStopDataNotification 同步停流（≥2 台）。
 
 对应用例：09_异步接口.md -> ASYNC-FUNC-012
 可自动化：auto（需 TARGET_IDENTITY 中配置 ≥2 台设备 identity）

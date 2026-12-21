@@ -2,7 +2,7 @@
 """MISC-FUNC-007：DeviceStateEx.Invalid 状态。
 
 对应用例：10_底层接口与边界补充.md -> MISC-FUNC-007
-可自动化：semi-auto（需人工制造异常场景）
+可自动化：auto（需待测设备上电在范围内）
 
 前置条件：
   - 主机(电脑)：蓝牙已开启

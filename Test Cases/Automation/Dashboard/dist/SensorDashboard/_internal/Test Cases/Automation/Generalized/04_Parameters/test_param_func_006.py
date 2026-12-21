@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""PARAM-FUNC-006：getParam EEG_SAMPLE_RATE / EEG_SAMPLE_RATE_LIST（spec 驱动）。
+"""PARAM-FUNC-006：getParam EEG_SAMPLE_RATE / EEG_SAMPLE_RATE_LIST（无参数时反向校验）。
 
 对应用例：04_参数.md -> PARAM-FUNC-006
 可自动化：auto（能力判定后执行正向/逆向断言）
@@ -53,7 +53,7 @@ def main():
     ctrl = SensorControllerInstance
 
     print("=" * 60, flush=True)
-    print("PARAM-FUNC-006 getParam EEG_SAMPLE_RATE / EEG_SAMPLE_RATE_LIST（spec 驱动）", flush=True)
+    print("PARAM-FUNC-006 getParam EEG_SAMPLE_RATE / EEG_SAMPLE_RATE_LIST（无参数时反向校验）", flush=True)
     print("=" * 60, flush=True)
     print(f"sdk version = {ctrl.getVersion()}", flush=True)
     print(f"ble backend = {ctrl.getBLEBackendName()}", flush=True)

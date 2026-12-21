@@ -622,7 +622,7 @@ SPEC = {{
 {streams}
     }},
 
-    # ===== NTF_IMU 聚合流的子通道组成（无独立 NTF_IMU 数据类型时按多路投递）=====
+    # ===== NTF_IMU 聚合流的子通道组成（拆分模式按多路投递，聚合模式为 NTF_IMU 聚合批）=====
 {("    \"imu_sub_channels\": " + repr(imu_sub) + ",") if imu_sub else "    # TODO: 无 IMU 子通道（或本型号无 IMU 聚合）"}
 
     # ===== 滤波开关（FILTER_* 支持 ON/OFF）=====

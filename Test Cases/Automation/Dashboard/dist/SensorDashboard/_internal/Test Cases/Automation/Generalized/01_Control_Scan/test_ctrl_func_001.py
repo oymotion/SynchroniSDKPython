@@ -74,8 +74,8 @@ def main():
     record(results, "SensorController.scan 无结果（蓝牙关闭）", n == 0, "SensorController.scan 返回 0 台设备", f"SensorController.scan {scan_txt}")
 
     # ---- 阶段 2：重新开启蓝牙 ----
-    input("\n>>> [人工操作] 请【开启电脑】蓝牙（不是待测设备），完成后按回车继续 ..."
-          "\n    （本阶段只检查电脑蓝牙 isEnable，不扫描、不连接设备；设备保持开机或关机均可，不影响结果）")
+    print("\n（本阶段只检查电脑蓝牙 isEnable，不扫描、不连接设备；设备保持开机或关机均可，不影响结果）", flush=True)
+    input("\n>>> [人工操作] 请【开启电脑】蓝牙（不是待测设备），完成后按回车继续 ...")
     time.sleep(2)  # 等待系统刷新蓝牙使能状态
     is_enable = ctrl.isEnable
     print(f"\n[检查4] 恢复后 SensorController.isEnable = {is_enable}", flush=True)

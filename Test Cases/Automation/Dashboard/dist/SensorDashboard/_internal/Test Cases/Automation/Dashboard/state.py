@@ -65,6 +65,7 @@ class StateStore:
         note: str = "",
         log_path: str = "",
         evidence: str = "",
+        ble_backend: str = "",
     ) -> dict:
         record = {
             "status": status,
@@ -73,6 +74,7 @@ class StateStore:
             "note": note,
             "log_path": log_path,
             "evidence": evidence,
+            "ble_backend": ble_backend,
             "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         }
         self.data["cases"][key] = record
@@ -136,6 +138,7 @@ def record_result(
     note: str = "",
     log_path: str = "",
     evidence: str = "",
+    ble_backend: str = "",
     path: Path = STATE_FILE,
 ) -> dict:
     """服务端直接落盘单条结果，不依赖浏览器页面是否还连着。
@@ -152,4 +155,5 @@ def record_result(
             note=note,
             log_path=log_path,
             evidence=evidence,
+            ble_backend=ble_backend,
         )

@@ -260,14 +260,18 @@ def main():
               .replace("__TARGET_BACKEND__", target_backend))
 
     print(f"\n[子进程] 启动 Python 子进程，SENSOR_SDK_BLE_BACKEND={target_backend} ...", flush=True)
+    # 子进程输出含中文：父进程默认按系统 locale(GBK) 解码会抛 UnicodeDecodeError，
+    # 导致读取线程崩溃、stdout 为 None，这里父子两侧显式统一成 utf-8
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
     try:
         proc = subprocess.run(
             [sys.executable, "-c", script],
             capture_output=True, text=True, timeout=120,
+            encoding="utf-8", errors="replace", env=env,
             cwd=AUTOMATION_DIR,
         )
-        sub_stdout = proc.stdout
-        sub_stderr = proc.stderr
+        sub_stdout = proc.stdout or ""
+        sub_stderr = proc.stderr or ""
         print(f"[子进程] 退出码 = {proc.returncode}", flush=True)
         if sub_stderr:
             print(f"[子进程 stderr]\n{sub_stderr}", flush=True)

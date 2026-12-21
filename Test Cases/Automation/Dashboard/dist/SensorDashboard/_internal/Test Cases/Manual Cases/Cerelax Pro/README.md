@@ -21,7 +21,7 @@
 |------|------------------------|------|------|
 | 脑电 EEG | `EegChannelCount > 0` | 支持（2 通道，核心） | 适用 |
 | PPG | `PpgChannelCount > 0` | 支持（2 通道，核心） | 适用 |
-| 聚合 IMU（NTF_IMU） | `ImuChannelCount > 0` | 支持（6 通道 = acc3+gyro3，无 Euler/Quat） | 适用 |
+| 聚合 IMU（NTF_IMU） | `ImuChannelCount > 0` | 支持（6 通道 = acc3+gyro3，无 Euler/Quat）；按 NTF_ACC/NTF_GYRO 两路投递，统一由 `NTF_IMU` 开关控制 | 适用 |
 | 加速度 ACC | `AccChannelCount > 0` | 支持（3 通道，IMU 组成） | 适用 |
 | 陀螺仪 GYRO | `GyroChannelCount > 0` | 支持（3 通道，IMU 组成） | 适用 |
 | 欧拉角 Euler | `EulerChannelCount > 0` | 不支持（6 轴 IMU 无欧拉角） | 不支持 |
@@ -32,7 +32,7 @@
 | 肌电 EMG | `EmgChannelCount > 0` | 不支持（脑电头环） | 不支持 |
 | 手势 GEST | 起流后看 NTF_GEST | 不支持（脑电头环） | 不支持 |
 | 呼吸 BRTH | `BrthChannelCount > 0` | 不支持 | 不支持 |
-| 磁角度 MAG_ANGLE | `MagAngleChannelCount > 0` | 不支持（无磁力计） | 不支持 |
+| 磁角度 MAG_ANGLE | `MagAngleChannelCount > 0` | 不支持（无磁力计；1.5.0 起拆分为 MAG/ANGLE 两路，均不支持） | 不支持 |
 
 > 与 OB6000C 的关键差异：Cerelax 为 **2 通道 EEG 头环**（OB6000C 为 32 通道），并**新增 PPG / SpO2 / IMU（6 轴） / Impedance 电极接触检测**；不支持 ECG / EMG / GEST / BRTH / Euler / Quat / MAG_ANGLE。
 > 采样率有三套（EEG / IMU / PPG）。SDK 1.3.0 已文档化 `setParam`/`getParam` 的 `EEG_SAMPLE_RATE` / `IMU_SAMPLE_RATE` / `PPG_SAMPLE_RATE`（含 `_LIST` 可选值查询）。IMU/PPG 采样率按设备能力门控（IMU 需扩展 IMU 能力、PPG 需 PPG 能力），能力缺失或列表为空时返回 `Error`，仅可读 `getDeviceInfo()` 的只读字段（`ImuSampleRate` / `PpgSampleRate`）作为标称参考。相关用例见 PARAM-FUNC-011/012/013、DATA-FUNC-014。
@@ -121,7 +121,7 @@
 | SensorController | multiReplayBinFile | BIN-FUNC-011 | BIN-BND-003、BIN-ROB-003 |
 | SensorController | parseBinToCsv/getBinFileInfo | BIN-FUNC-002/008 | BIN-FUNC-003、BIN-BND-002 |
 | SensorController | terminate | CTRL-FUNC-013 | — |
-| SensorProfile | connect/disconnect | DEV-SM-001/004 | DEV-SM-002、DEV-SM-015/016 |
+| SensorProfile | connect/disconnect | DEV-SM-001/004 | DEV-SM-002、DEV-SM-021/022 |
 | SensorProfile | init | DATA-FUNC-001 | DATA-FUNC-002、DATA-BND-001/002、DATA-ROB-001 |
 | SensorProfile | start/stopDataNotification | DATA-FUNC-003/004 | DATA-FUNC-002、DATA-ROB-002 |
 | SensorProfile | setParam/getParam | PARAM-FUNC-001/002/004/006 | PARAM-FUNC-005/008、PARAM-BND-001/002 |

@@ -24,8 +24,9 @@
 关键差异（与 gForceMax-E / gForceUltra-E 同源，能力完全对齐）：
   - 无 NTF_GFORCE_ACC/GYRO/EULER/QUAT 独立开关（getParam 全部 Error: Not supported），
     acc/gyro/euler/quat 统一打包进 NTF_IMU 聚合流（13 通道，单一开关）。
-  - 起流后 IMU 按 acc/gyro/euler/quat 四路 DataType 投递（NTF_ACC / NTF_GYRO /
-    NTF_EULER_DATA / NTF_QUATERNION），无 NTF_IMU 独立数据类型。
+  - 投递形态由控制器 TRANSLATE_IMU 决定：拆分（默认 True）按 acc/gyro/euler/quat
+    四路 DataType 投递（NTF_ACC / NTF_GYRO / NTF_EULER_DATA / NTF_QUATERNION）；
+    聚合（False）以单个 NTF_IMU(0x13) 聚合批投递。
 
 关键判定口径：
   getParam('NTF_XXX') 对部分 key 返回 'ON'，但 'ON' 只表示参数开关被设备接受，
@@ -92,8 +93,9 @@ SPEC = {
         "IMU_SAMPLE_RATE": {
             "rates": ["50", "100", "200"], "default": "200",   # probe 首次连接观察 getParam=200（上电默认待确认）
             "stream": "NTF_IMU", "settable": True, "co_stream": None,
-            # 固件无 NTF_IMU 独立数据类型：IMU 数据按 acc/gyro/euler/quat 四路 DataType 投递，
-            # 采样率统计需聚合这四路（与 DeviceInfo.ImuChannelCount=13 一致）。
+            # 拆分模式（TRANSLATE_IMU=True，默认）按 acc/gyro/euler/quat 四路 DataType 投递，
+            # 采样率统计需合并这四路（与 DeviceInfo.ImuChannelCount=13 一致）；
+            # 聚合模式（TRANSLATE_IMU=False）以单个 NTF_IMU(0x13) 聚合批投递。
             "sub_streams": ["NTF_ACC", "NTF_GYRO", "NTF_EULER_DATA", "NTF_QUATERNION"],
         },
         "IMPEDANCE": {

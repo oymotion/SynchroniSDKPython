@@ -83,12 +83,12 @@
 ### BIN-FUNC-009 回放还原 startTimeStamp/delay 与实收一致
 - **优先级**：P1
 - **测试目的**：验证回放保真度。
-- **流程与逻辑**：对比回放与实收的 `startTimeStamp/delay`。
-- **预期结果**：一致。
+- **流程与逻辑**：对比回放与实收的 `startTimeStamp/delay`：LIVE 端取最后一批有效数据的 `(startTimeStamp, delay)`，回放端（独立子进程、fresh profile）取首批有效数据，两者严格相等。
+- **预期结果**：回放还原的 `(startTimeStamp, delay)` 与实收严格一致；已知缺陷 7101——回放会重新生成 `startTimeStamp` 而非还原 bin 原值，此时判 FAIL 并关联问题 7101。
 - **有效性说明**：回放时间戳还原。
 - **可自动化**：auto
 - **人工介入**：无
-- **测试结果**：待测试
+- **测试结果**：失败 问题 7101 未修复
 
 ### BIN-BND-001 默认不导出：临时文件短暂存在后删除
 - **优先级**：P1
@@ -110,7 +110,27 @@
 - **人工介入**：无
 - **测试结果**：待测试
 
-### BIN-BND-002 replayBinFile/parseBinToCsv/getBinFileInfo 空串/None/无效路径
+### BIN-BND-002 multiReplayBinFile 无效/重复/不足输入
+- **优先级**：P1
+- **测试目的**：验证多文件回放的入参容错。
+- **流程与逻辑**：`multiReplayBinFile([])`；`multiReplayBinFile([单文件])`；`multiReplayBinFile(含无效 bin 的列表)`；`multiReplayBinFile(含重复 MAC 的列表)`（`sensors` 与 `file_paths` 等长，元素为 MAC 字符串或 SensorProfile）。
+- **预期结果**：空列表/单文件被拒绝（返回空列表或提示需 ≥2 个有效文件）；无效 bin 成员返回 None 不崩溃；重复 MAC 按 SDK 语义处理（跳过或拒绝），其余成员正常回放，不抛异常。
+- **有效性说明**：多文件接口容错，防止无效成员拖垮整组。
+- **可自动化**：auto
+- **人工介入**：无
+- **测试结果**：待测试
+
+### BIN-ROB-002 multiReplayBinFile 组级 pause/resume/stop 幂等
+- **优先级**：P1
+- **测试目的**：验证多文件回放的组级控制与幂等。
+- **流程与逻辑**：多文件回放中对任一成员调用 `pauseBinReplay`/`resumeBinReplay`，全组暂停/恢复；`stopBinReplay` 逐成员停止；停止后重复 `stopBinReplay`。
+- **预期结果**：pause 任一成员整组暂停（组时钟语义）；resume 整组恢复；stop 对全部成员生效；重复控制不崩溃、不抛异常。
+- **有效性说明**：多文件回放的组控制语义（0.9.7 引入）。
+- **可自动化**：auto
+- **人工介入**：无
+- **测试结果**：待测试
+
+### BIN-BND-003 replayBinFile/parseBinToCsv/getBinFileInfo 空串/None/无效路径
 - **优先级**：P1
 - **测试目的**：验证空/None/无效文件路径入参。
 - **流程与逻辑**：`getBinFileInfo("")`、`getBinFileInfo(None)`；`replayBinFile("")`/`replayBinFile(None)`/`replayBinFile(不存在路径)`；`parseBinToCsv("")`/`parseBinToCsv(None)`/`parseBinToCsv(非 bin 文件)`。
@@ -120,27 +140,7 @@
 - **人工介入**：无
 - **测试结果**：待测试
 
-### BIN-ROB-002 回放控制重复调用幂等
-- **优先级**：P1
-- **测试目的**：验证回放控制重复调用幂等。
-- **流程与逻辑**：未回放时 `pauseBinReplay`/`resumeBinReplay`/`stopBinReplay`；回放中重复 `pause`/`resume`，停止后再次 `stopBinReplay`。
-- **预期结果**：返回 OK 或被明确拒绝（状态不符时），不崩溃、不抛异常。
-- **有效性说明**：控制接口幂等。
-- **可自动化**：auto
-- **人工介入**：无
-- **测试结果**：待测试
-
-### BIN-FUNC-010 bin 逐帧分析：各 DataType package counts 与 live 交叉验证
-- **优先级**：P1
-- **测试目的**：对录制的 bin 做原始帧逐类统计，定位"某 DataType 无数据"是固件未发送还是 SDK 未解析/未录制。
-- **流程与逻辑**：`DEBUG_BLE_DATA_PATH=True` 起流录制 → 断开后用 [bin_rate_check.py](../../../../../Bin%20Analysis/bin_rate_check.py)（方法见 [BIN_ANALYSIS.md](../../../../../Bin%20Analysis/BIN_ANALYSIS.md)）解析 bin → 统计每类 DataType 的原始帧数（package counts）→ 与 live `onDataCallback` 实际收到的 DataType 集合做交叉验证。
-- **预期结果**：`getDeviceInfo()` 中 `ChannelCount>0` 的模态，其对应 DataType 在 bin 中原始帧数 > 0；live 收到的 DataType 集合 ⊆ bin 记录的 DataType 集合（bin 为 BLE 包层全量，可包含 live 未交付的类型）；若某 `ChannelCount>0` 模态 bin 中帧数为 0，判定为"固件未发送"而非 SDK 解析问题。
-- **有效性说明**：bin 是 BLE 包层地面真值，可区分"固件没发"与"SDK 没交付/没录制"，是 Impedance/IMU 等能力缺失问题的定位依据。
-- **可自动化**：auto
-- **人工介入**：无
-- **测试结果**：待测试
-
-### BIN-FUNC-011 multiReplayBinFile 多文件同步回放
+### BIN-FUNC-010 multiReplayBinFile 多文件同步回放（≥2 台）
 - **优先级**：P1
 - **测试目的**：验证 0.9.7 新增的 `multiReplayBinFile` 多 bin 文件按共享时钟对齐同步回放。
 - **流程与逻辑**：准备 ≥2 个不同 MAC 的有效 bin 文件；`multiReplayBinFile(file_paths, sensors, realtime=True)`（`sensors` 必填，与 `file_paths` 等长）；统计各成员 `onDataCallback` 批数与 DataType。
@@ -150,22 +150,22 @@
 - **人工介入**：无
 - **测试结果**：待测试
 
-### BIN-BND-003 multiReplayBinFile 无效/重复/不足输入
+### BIN-FUNC-011 bin 逐帧分析：各 DataType package counts 与 live 交叉验证
 - **优先级**：P1
-- **测试目的**：验证多文件回放的入参容错。
-- **流程与逻辑**：`multiReplayBinFile([])`；`multiReplayBinFile([单文件])`；`multiReplayBinFile(含无效 bin 的列表)`；`multiReplayBinFile(含重复 Mac 的列表)`。
-- **预期结果**：空列表/单文件被拒绝（返回空列表或提示需 ≥2 个有效文件）；无效 bin 成员返回 None 不崩溃；重复 MAC 按 SDK 语义处理（跳过或拒绝），其余成员正常回放，不抛异常。
-- **有效性说明**：多文件接口容错，防止无效成员拖垮整组。
+- **测试目的**：对录制的 bin 做原始帧逐类统计，定位"某 DataType 无数据"是固件未发送还是 SDK 未解析/未录制。
+- **流程与逻辑**：`DEBUG_BLE_DATA_PATH=True` 起流录制 → 断开后用 [bin_rate_check.py](../../../../../Bin%20Analysis/bin_rate_check.py)（方法见 [BIN_ANALYSIS.md](../../../../../Bin%20Analysis/BIN_ANALYSIS.md)）解析 bin → 统计每类 DataType 的原始帧数（package counts）→ 与 live `onDataCallback` 实际收到的 DataType 集合做交叉验证。
+- **预期结果**：`getDeviceInfo()` 中 `ChannelCount>0` 的模态，其对应 DataType 在 bin 中原始帧数 > 0；live 收到的 DataType 集合 ⊆ bin 记录的 DataType 集合（bin 为 BLE 包层全量，可包含 live 未交付的类型）；若某 `ChannelCount>0` 模态 bin 中帧数为 0，判定为"固件未发送"而非 SDK 解析问题。
+- **有效性说明**：bin 是 BLE 包层地面真值，可区分"固件没发"与"SDK 没交付/没录制"，是 Impedance/IMU 等能力缺失问题的定位依据。
 - **可自动化**：auto
 - **人工介入**：无
 - **测试结果**：待测试
 
-### BIN-ROB-003 multiReplayBinFile 组级 pause/resume/stop 幂等
+### BIN-ROB-003 回放控制重复调用幂等
 - **优先级**：P1
-- **测试目的**：验证多文件回放的组级控制与幂等。
-- **流程与逻辑**：多文件回放中对任一成员调用 `pauseBinReplay`/`resumeBinReplay`，全组暂停/恢复；`stopBinReplay` 逐成员停止；停止后重复 `stopBinReplay`。
-- **预期结果**：pause 任一成员整组暂停（组时钟语义）；resume 整组恢复；stop 对全部成员生效；重复控制不崩溃、不抛异常。
-- **有效性说明**：多文件回放的组控制语义（0.9.7 引入）。
+- **测试目的**：验证回放控制重复调用幂等。
+- **流程与逻辑**：未回放时 `pauseBinReplay`/`resumeBinReplay`/`stopBinReplay`；回放中重复 `pause`/`resume`，停止后再次 `stopBinReplay`。
+- **预期结果**：返回 OK 或被明确拒绝（状态不符时），不崩溃、不抛异常。
+- **有效性说明**：控制接口幂等。
 - **可自动化**：auto
 - **人工介入**：无
 - **测试结果**：待测试

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ASYNC-FUNC-009：asyncStopDataNotification 停流后，onDataCallback 不再收到新数据（回调静默）。
+"""ASYNC-FUNC-009：asyncStopDataNotification 停流。
 
 对应用例：09_异步接口.md -> ASYNC-FUNC-009
 可自动化：auto（需待测设备上电在范围内）

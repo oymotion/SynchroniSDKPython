@@ -36,6 +36,10 @@ SPEC = {
     "type": "脑电传感器（32 通道 EEG + 6 轴 IMU + 32 通道电极接触检测）",
     "name_prefix": "OB6000C",
 
+    # ===== init(packageSampleCount) 实测上限（README 未文档化，按实测固化）=====
+    # 1.5.0 实测 OB6000C(6C6B)：4096 接受；4097/8192/65536/1048576/2147483646 拒绝。
+    "package_sample_count_max": 4096,
+
     # ===== 数据流能力（对应 DeviceInfo 的 ChannelCount 期望）=====
     # supported=True 表示该数据流应存在并产出数据；channels 为期望通道数。
     # supported=False 表示该数据流不应存在（DeviceInfo 对应 ChannelCount==0）。
@@ -49,14 +53,14 @@ SPEC = {
         "NTF_IMU":          {"supported": True,  "channels": 13},  # ImuChannelCount=13（acc3+gyro3+euler3+quat4）
         "NTF_MAG_ANGLE":    {"supported": False, "channels": 0},   # MagAngleChannelCount=0（无磁力计）
         "NTF_IMPEDANCE":    {"supported": True,  "channels": 32},  # ImpeChannelCount=32（电极接触检测，固定 1Hz，见 sample_rates.IMPEDANCE）
-        "NTF_EEG":          {"supported": True,  "channels": 32},  # EegChannelCount=32（核心）
+        "NTF_EEG":          {"supported": True,  "channels": 32, "package_samples": 20},  # EegChannelCount=32（核心）；实测每批 20 样本
         "NTF_ECG":          {"supported": False, "channels": 0},   # EcgChannelCount=0
         "NTF_BRTH":         {"supported": False, "channels": 0},   # BrthChannelCount=0
         "NTF_PPG":          {"supported": False, "channels": 0},   # PpgChannelCount=0
         "NTF_SPO2":         {"supported": False, "channels": 0},   # Spo2ChannelCount=0
     },
 
-    # ===== NTF_IMU 聚合流的子通道组成（无独立 NTF_IMU 数据类型，按四路独立投递）=====
+    # ===== NTF_IMU 聚合流的子通道组成（拆分模式按四路独立投递，聚合模式为 NTF_IMU 聚合批）=====
     "imu_sub_channels": {
         "AccChannelCount":   3,   # 加速度 3 轴
         "GyroChannelCount":  3,   # 陀螺仪 3 轴
@@ -85,8 +89,9 @@ SPEC = {
         "IMU_SAMPLE_RATE": {
             "rates": ["50"], "default": "50",
             "stream": "NTF_IMU", "settable": True, "co_stream": "NTF_EEG",
-            # 无 NTF_IMU 独立数据类型：IMU 数据按 acc/gyro/euler/quat 四路 DataType 投递，
-            # 采样率统计需聚合这四路（与 DeviceInfo.ImuChannelCount=13 一致）。
+            # 拆分模式（TRANSLATE_IMU=True，默认）按 acc/gyro/euler/quat 四路 DataType 投递，
+            # 采样率统计需合并这四路（与 DeviceInfo.ImuChannelCount=13 一致）；
+            # 聚合模式（TRANSLATE_IMU=False）以单个 NTF_IMU(0x13) 聚合批投递。
             "sub_streams": ["NTF_ACC", "NTF_GYRO", "NTF_EULER_DATA", "NTF_QUATERNION"],
         },
         "IMPEDANCE": {

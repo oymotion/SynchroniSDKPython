@@ -1,24 +1,25 @@
 # -*- coding: utf-8 -*-
-"""DATA-FUNC-011：传统 EMG 设备 NTF_GEST 与 NTF_EMG 互斥。
+"""DATA-FUNC-011：EEG_SAMPLE_RATE 变更后 data rate 变化（EEG 设备核心）。
 
 对应用例：03_数据流.md -> DATA-FUNC-011
 可自动化：auto（能力判定后执行/跳过；设备上电、在范围内为运行前置）
 
 流程：
   1) scan -> requireSensor -> connect -> 到达 Ready -> init
-  2) 从 spec["streams"] 判定是否新 EMG 设备（是否有 NTF_IMU 聚合流）
-  3) 有 NTF_IMU 聚合流：新 EMG 设备，NTF_GEST/NTF_EMG 不互斥 → 记录"不适用，跳过"（SKIP）
-  4) 无 NTF_IMU 聚合流（传统 EMG 设备）且同时支持 NTF_GEST/NTF_EMG：验证互斥：
-     - 清理：NTF_GEST OFF + NTF_EMG OFF
-     - 同时 setParam("NTF_GEST","ON") + setParam("NTF_EMG","ON")
-     - startDataNotification 起流，采集窗口统计实际收到的 DataType
-     - 断言：两者只生效其一（EMG/GEST 不同时收到数据，且至少收到其一）
-     - 不同时支持 NTF_GEST/NTF_EMG：不适用，SKIP
+  2) 载入设备 spec，判定 EEG 采样率能力：
+     - spec 未声明 EEG_SAMPLE_RATE，或对应流在 spec["streams"] 不 supported / channels<=0
+       -> 记录「设备不支持 NTF_EEG，本用例不适用」并跳过（SKIP）
+  3) 候选档位：优先 getParam("EEG_SAMPLE_RATE_LIST")（返回非错误且含 "|" 时拆分），
+     否则回退 spec["sample_rates"]["EEG_SAMPLE_RATE"]["rates"]
+  4) 每档：
+     - setParam("EEG_SAMPLE_RATE", rate) 期望返回 "OK"
+     - 打开 NTF_EEG 起流 -> 预热 -> 固定窗口采集
+     - 实测 data rate 与设置值比对，容差 ±10%
+  5) 测完恢复 spec 默认档位
 
 说明：
-  README：on legacy (non-new) EMG devices, NTF_GEST and NTF_EMG are mutually exclusive.
-  新 EMG 设备（有 NTF_IMU 聚合流）GEST 独立，不适用本用例。
-  "互斥"以"实际收到的数据流"为准（setParam 返回 OK 不代表最终生效）。
+  data rate 测量与 DATA-FUNC-014 共用同一套实现（按 getDataType() 分桶、sampleIndex 去重）。
+  不支持 NTF_EEG 的型号（gForce 等 EMG 设备）按「设备不支持，不适用，跳过」记录。
 
 前置条件：
   - 主机(电脑)：蓝牙已开启
@@ -26,65 +27,54 @@
 """
 
 import os
-import re
 import sys
 import time
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 AUTOMATION_DIR = os.path.dirname(os.path.dirname(BASE_DIR))
 sys.path.insert(0, AUTOMATION_DIR)
+sys.path.insert(0, BASE_DIR)
 
 from sensor import *
 import config
 import common
 from common import record, scan_and_match
+from test_data_func_014 import (
+    _load_spec,
+    _stream_supported,
+    _stat_datatypes,
+    _candidate_rates,
+    _measure_at_rate,
+    _set_param,
+    RATE_TOLERANCE,
+)
+
+RATE_KEY = "EEG_SAMPLE_RATE"
 
 
-def _load_spec(target):
-    identity = common.identity_of_device(target)
-    if identity is None:
-        print("[FAIL] 无法从广播名提取 identity，无法载入设备 spec", flush=True)
-        return None
+def _cleanup(sensor, *streams):
+    """停流、关闭本次打开的流并断开连接。"""
     try:
-        return common.spec_for_identity(identity)
-    except Exception as e:
-        print(f"[FAIL] 载入设备 spec 失败（identity={identity}）: {type(e).__name__}: {e}", flush=True)
-        return None
-
-
-def _dt_name(dt):
-    try:
-        if isinstance(dt, DataType):
-            return dt.name
-        return DataType(dt).name
+        sensor.stopDataNotification()
     except Exception:
-        return str(dt)
-
-
-class StreamCollector:
-    """按 DataType 统计收到的批次与样本数，用于判断 GEST/EMG 哪个生效。"""
-
-    def __init__(self):
-        self.by_type = {}
-
-    def on_data(self, sensor, data):
-        items = data if isinstance(data, list) else [data]
-        for d in items:
-            dt = d.getDataType()
-            entry = self.by_type.setdefault(dt, {'batches': 0, 'samples': 0})
-            entry['batches'] += 1
+        pass
+    for s in streams:
+        if s:
             try:
-                n = d.getChannelCount() * d.getSampleCount()
+                sensor.setParam(s, "OFF")
             except Exception:
-                n = 0
-            entry['samples'] += n
+                pass
+    try:
+        sensor.disconnect()
+    except Exception as e:
+        print(f"[断开] SensorProfile.disconnect 抛异常 {type(e).__name__}: {e}", flush=True)
 
 
 def main():
     ctrl = SensorControllerInstance
 
     print("=" * 60, flush=True)
-    print("DATA-FUNC-011 传统 EMG 设备 NTF_GEST 与 NTF_EMG 互斥", flush=True)
+    print("DATA-FUNC-011 EEG_SAMPLE_RATE 变更后 data rate 变化", flush=True)
     print("=" * 60, flush=True)
     print(f"sdk version = {ctrl.getVersion()}", flush=True)
     print(f"ble backend = {ctrl.getBLEBackendName()}", flush=True)
@@ -161,10 +151,7 @@ def main():
 
     if not ready:
         print("[FAIL] 未到达 Ready，无法继续", flush=True)
-        try:
-            sensor.disconnect()
-        except Exception:
-            pass
+        _cleanup(sensor)
         print("\n结论: FAIL", flush=True)
         ctrl.terminate()
         return
@@ -180,155 +167,132 @@ def main():
     print(f"[init] SensorProfile.init() -> {init_txt}", flush=True)
     record(results, "SensorProfile.init 返回 True", iret is True, "init() 返回 True", f"init() -> {init_txt}")
 
-    # spec 判定：是否新 EMG 设备（有 NTF_IMU 聚合流则 GEST 独立不互斥）
-    streams = spec.get("streams") or {}
+    info = None
+    try:
+        info = sensor.getDeviceInfo()
+    except Exception as e:
+        print(f"[info] getDeviceInfo 抛异常 {type(e).__name__}: {e}", flush=True)
+    if info is not None:
+        for field in ("ModelName", "FirmwareVersion", "EegChannelCount", "EegSampleRate"):
+            try:
+                print(f"[诊断] DeviceInfo.{field} = {getattr(info, field, None)}", flush=True)
+            except Exception:
+                pass
 
-    def _supported(key):
-        cap = streams.get(key) or {}
-        return bool(cap.get("supported") is True and (cap.get("channels") or 0) > 0)
+    # ---- EEG 采样率能力判定 ----
+    entry = (spec.get("sample_rates") or {}).get(RATE_KEY)
+    stream = (entry.get("stream") if isinstance(entry, dict) else None) or "NTF_EEG"
 
-    emg_supported = _supported("NTF_EMG")
-    gest_supported = _supported("NTF_GEST")
-    imu_supported = _supported("NTF_IMU")
-    print(f"\n[能力] spec.streams：NTF_EMG={emg_supported} NTF_GEST={gest_supported} NTF_IMU={imu_supported}", flush=True)
-
-    # 设备须同时支持 NTF_EMG 与 NTF_GEST，本用例才有意义
-    if not (emg_supported and gest_supported):
-        record(results, "传统 EMG 设备 GEST/EMG 互斥判定", None,
-               "spec 同时声明 NTF_EMG 与 NTF_GEST（supported 且 channels>0）时验证互斥",
-               "spec 未同时声明 NTF_EMG 与 NTF_GEST，本用例不适用")
-        print("[SKIP] spec 未同时声明 NTF_EMG 与 NTF_GEST，本用例不适用，跳过", flush=True)
-        try:
-            sensor.disconnect()
-        except Exception:
-            pass
+    if not isinstance(entry, dict) or not _stream_supported(spec, stream):
+        reason = (f"设备不支持 {stream}（spec 未声明 {RATE_KEY} 或 {stream} channels==0），"
+                  f"本用例不适用，跳过")
+        record(results, f"{RATE_KEY} 变更生效", None,
+               f"spec 声明 {RATE_KEY} 且 {stream} supported、channels>0",
+               reason)
+        print(f"[SKIP] {reason}", flush=True)
+        _cleanup(sensor, stream)
         print("\n结论: SKIP", flush=True)
         ctrl.terminate()
         return
 
-    # 能力判定：有 NTF_IMU 聚合流 = 新 EMG 设备（GEST 独立，无互斥），本用例仅针对传统设备
-    if imu_supported:
-        record(results, "传统 EMG 设备 GEST/EMG 互斥判定", None,
-               "spec 无 NTF_IMU 聚合流（传统设备）时验证互斥",
-               "spec 声明 NTF_IMU 聚合流，属新 EMG 设备，GEST 独立不互斥")
-        print("[SKIP] 新 EMG 设备（spec 声明 NTF_IMU 聚合流），NTF_GEST/NTF_EMG 不互斥，本用例不适用，跳过", flush=True)
-        try:
-            sensor.disconnect()
-        except Exception:
-            pass
+    stat_dts, stat_note = _stat_datatypes(entry)
+    if not stat_dts:
+        reason = f"无法确定 {RATE_KEY} 统计用 DataType（{stat_note}），跳过"
+        record(results, f"{RATE_KEY} 变更生效", None,
+               "能确定对应的 DataType 时校验 data rate", reason)
+        print(f"[SKIP] {reason}", flush=True)
+        _cleanup(sensor, stream)
         print("\n结论: SKIP", flush=True)
         ctrl.terminate()
         return
 
-    # ---- 传统 EMG 设备：验证 GEST/EMG 互斥 ----
-    print("\n[互斥测试] 传统 EMG 设备，验证 NTF_GEST 与 NTF_EMG 互斥", flush=True)
+    co_stream = entry.get("co_stream")
+    if not (isinstance(co_stream, str) and co_stream.strip() and co_stream.strip() != "None"):
+        co_stream = None
 
-    # 清理初始状态
-    print("[清理] NTF_GEST OFF + NTF_EMG OFF ...", flush=True)
-    try:
-        sensor.setParam("NTF_GEST", "OFF")
-    except Exception as e:
-        print(f"  [清理] NTF_GEST OFF 抛异常 {type(e).__name__}: {e}", flush=True)
-    try:
-        sensor.setParam("NTF_EMG", "OFF")
-    except Exception as e:
-        print(f"  [清理] NTF_EMG OFF 抛异常 {type(e).__name__}: {e}", flush=True)
+    rates, rate_source = _candidate_rates(sensor, RATE_KEY, entry)
+    print(f"[能力] {RATE_KEY}: 流={stream} 统计类型={stat_note} 伴随流={co_stream or '无'} "
+          f"档位={rates}（来源: {rate_source}）", flush=True)
 
-    # 同时 ON
-    print("[setParam] NTF_GEST='ON' 与 NTF_EMG='ON' 同时设置 ...", flush=True)
-    try:
-        g_ret = sensor.setParam("NTF_GEST", "ON")
-    except Exception as e:
-        g_ret = f"抛异常 {type(e).__name__}: {e}"
-    try:
-        e_ret = sensor.setParam("NTF_EMG", "ON")
-    except Exception as e:
-        e_ret = f"抛异常 {type(e).__name__}: {e}"
-    print(f"[setParam] NTF_GEST ON -> {g_ret!r} ; NTF_EMG ON -> {e_ret!r}", flush=True)
+    if not rates:
+        reason = f"{RATE_KEY} 无可用候选档位（getParam LIST 与 spec 均为空），跳过"
+        record(results, f"{RATE_KEY} 变更生效", None, "存在候选档位时逐档校验", reason)
+        print(f"[SKIP] {reason}", flush=True)
+        _cleanup(sensor, stream)
+        print("\n结论: SKIP", flush=True)
+        ctrl.terminate()
+        return
 
-    # 读回 NTF 状态（辅助信息，最终以实际数据流为准）
-    try:
-        ntf_state = sensor.getParam("NTF")
-    except Exception as e:
-        ntf_state = f"抛异常 {type(e).__name__}: {e}"
-    print(f"[getParam] getParam('NTF') -> {ntf_state!r}", flush=True)
+    for rate in rates:
+        print(f"\n[{RATE_KEY} = {rate}Hz] 起测 ...", flush=True)
+        out = _measure_at_rate(sensor, RATE_KEY, rate, stream, co_stream, stat_dts)
 
-    collector = StreamCollector()
-    sensor.onDataCallback = collector.on_data
+        record(results, f"{RATE_KEY}={rate} setParam 返回 OK", out["set_ret"] == "OK",
+               f'setParam({RATE_KEY!r}, {rate!r}) 返回 "OK"',
+               f"setParam 返回 {out['set_ret']!r}")
+        if out["set_ret"] != "OK":
+            record(results, f"{RATE_KEY}={rate} 实测 data rate 与设置一致", None,
+                   f"实测 data rate 与 {rate}Hz 偏差 <= {RATE_TOLERANCE:.0%}",
+                   "setParam 未返回 OK，该档未测（跳过）")
+            continue
 
-    print("[起流] SensorProfile.startDataNotification() ...", flush=True)
-    try:
-        sret = sensor.startDataNotification()
-        start_txt = f"返回 {sret}"
-    except Exception as e:
-        sret = None
-        start_txt = f"抛异常 {type(e).__name__}: {e}"
-    print(f"[起流] SensorProfile.startDataNotification() -> {start_txt}", flush=True)
-    record(results, "SensorProfile.startDataNotification 返回 True", sret is True,
-           "startDataNotification() 返回 True", f"startDataNotification() -> {start_txt}")
+        print(f"[{RATE_KEY} = {rate}Hz] 批数={out['batches']} 总样本={out['samples']} "
+              f"通道={out['channels']} 唯一索引={out['unique']} 其它流={out['other']}", flush=True)
 
-    # 采集窗口
-    print(f"\n[采集] 等待 {config.COLLECT_SECONDS}s 观察 GEST/EMG 实际生效流 ...", flush=True)
-    time.sleep(config.COLLECT_SECONDS)
+        if out["measured"] is None:
+            record(results, f"{RATE_KEY}={rate} 实测 data rate 与设置一致", False,
+                   f"实测 data rate 与 {rate}Hz 偏差 <= {RATE_TOLERANCE:.0%}",
+                   f"采集窗口内未收到流 {stat_note} 的数据，无法计算实测 data rate")
+            continue
 
-    emg_entry = collector.by_type.get(DataType.NTF_EMG, {'batches': 0, 'samples': 0})
-    gest_entry = collector.by_type.get(DataType.NTF_GEST, {'batches': 0, 'samples': 0})
-    got_types = {_dt_name(k): v['batches'] for k, v in collector.by_type.items()}
-    print(f"[采集] 实际收到类型={got_types}", flush=True)
-    print(f"[采集] EMG 批次={emg_entry['batches']} 样本={emg_entry['samples']} ; "
-          f"GEST 批次={gest_entry['batches']} 样本={gest_entry['samples']}", flush=True)
+        try:
+            expected = float(rate)
+        except Exception:
+            expected = 0.0
+        if expected <= 0:
+            record(results, f"{RATE_KEY}={rate} 实测 data rate 与设置一致", False,
+                   f"设置档位为正数采样率，偏差 <= {RATE_TOLERANCE:.0%}",
+                   f"设置档位非法（{rate}），无法比较")
+            continue
 
-    emg_on = emg_entry['samples'] > 0
-    gest_on = gest_entry['samples'] > 0
+        measured = out["measured"]
+        deviation = abs(measured - expected) / expected
+        print(f"[{RATE_KEY} = {rate}Hz] 实测={measured:.2f}Hz（口径: {out['caliber']}） "
+              f"设置={expected:.2f}Hz 偏差={deviation:.2%}", flush=True)
+        record(results, f"{RATE_KEY}={rate} 实测 data rate 与设置一致",
+               deviation <= RATE_TOLERANCE,
+               f"|实测-设置|/设置 <= {RATE_TOLERANCE:.0%}",
+               f"实测={measured:.2f}Hz 设置={expected:.2f}Hz 偏差={deviation:.2%} "
+               f"口径={out['caliber']}")
 
-    # 判定 1：至少一种流生效
-    record(results, "GEST/EMG 至少一种流收到数据", emg_on or gest_on,
-           "NTF_EMG 或 NTF_GEST 至少收到数据",
-           f"EMG样本={emg_entry['samples']} GEST样本={gest_entry['samples']}")
+    # 恢复 spec 默认档位
+    default = entry.get("default")
+    if default not in (None, "", "0"):
+        ret, txt = _set_param(sensor, RATE_KEY, str(default))
+        print(f"[恢复] setParam({RATE_KEY!r}, {str(default)!r}) -> {txt}", flush=True)
 
-    # 判定 2：互斥（不同时收到）
-    record(results, "NTF_GEST 与 NTF_EMG 互斥（不同时收到数据）", not (emg_on and gest_on),
-           "两者只生效其一（不同时收到 EMG 与 GEST 数据）",
-           f"EMG={'收' if emg_on else '不收'} GEST={'收' if gest_on else '不收'}")
-
-    # 停流 + 清理
-    try:
-        sensor.stopDataNotification()
-    except Exception:
-        pass
-    try:
-        sensor.setParam("NTF_GEST", "OFF")
-    except Exception:
-        pass
-    try:
-        sensor.setParam("NTF_EMG", "OFF")
-    except Exception:
-        pass
-
-    # 清理
-    try:
-        sensor.disconnect()
-    except Exception as e:
-        print(f"[断开] SensorProfile.disconnect 抛异常 {type(e).__name__}: {e}", flush=True)
+    _cleanup(sensor, stream, co_stream)
 
     # ---- 汇总 ----
     print("\n" + "=" * 60, flush=True)
     print("测试结果汇总", flush=True)
     print("=" * 60, flush=True)
-    all_pass = True
+    fail_count = 0
+    pass_count = 0
     for rname, status, expect, actual in results:
         if status == "PASS":
+            pass_count += 1
             print(f"  [PASS] {rname}（实际: {actual}）", flush=True)
         elif status == "SKIP":
             print(f"  [SKIP] {rname}（{actual}）", flush=True)
         else:
+            fail_count += 1
             print(f"  [FAIL] {rname}", flush=True)
             print(f"         期待: {expect}", flush=True)
             print(f"         实际: {actual}", flush=True)
-        if status == "FAIL":
-            all_pass = False
 
-    print("\n结论: " + ("PASS" if all_pass else "FAIL"), flush=True)
+    conclusion = "FAIL" if fail_count else ("PASS" if pass_count else "SKIP")
+    print("\n结论: " + conclusion, flush=True)
     ctrl.terminate()
 
 

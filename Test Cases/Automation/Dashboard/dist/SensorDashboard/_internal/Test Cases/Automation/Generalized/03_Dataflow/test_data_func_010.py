@@ -1,22 +1,25 @@
 # -*- coding: utf-8 -*-
-"""DATA-FUNC-010：NTF_IMU 拆分为四路独立子流（无聚合批）。
+"""DATA-FUNC-010：NTF_IMU 拆分模式子流布局符合 spec（TRANSLATE_IMU=True）。
 
 对应用例：03_数据流.md -> DATA-FUNC-010
 可自动化：auto（能力判定后执行/跳过；设备上电、在范围内为运行前置）
 
 流程：
   1) scan -> requireSensor -> connect -> 到达 Ready -> init
-  2) 从 spec["streams"] 判定是否支持 NTF_IMU 聚合流
-  3) 不支持 / 无子流定义：记录"不支持，跳过"（SKIP）
-  4) 支持：setParam("NTF_IMU","ON") 起流，校验数据按独立子流投递：
-     - 无 NTF_IMU(0x13) 聚合数据类型（NTF_IMU 批次==0，属 SDK 实际行为）
+  2) 显式锁定控制器 TRANSLATE_IMU=True（拆分模式）；被拒绝则记录不支持并跳过
+  3) 从 spec["streams"] 判定是否支持 NTF_IMU 聚合流
+  4) 不支持 / 无子流定义：记录"不支持，跳过"（SKIP）
+  5) 支持：setParam("NTF_IMU","ON") 起流，校验数据按独立子流投递：
+     - 无 NTF_IMU(0x13) 聚合数据类型（拆分模式下 NTF_IMU 批次==0）
      - 收到各子流（取自 spec sample_rates.sub_streams），各样本数>0
      - 各子流通道数 == spec["imu_sub_channels"] 布局
      - 各子流通道数合计 == spec streams.NTF_IMU.channels
 
 说明：
-  NTF_IMU 开关对应的数据并不作为 NTF_IMU(0x13) 聚合批投递，而是拆成多路独立子
-  DataType（如 NTF_ACC/NTF_GYRO/NTF_EULER_DATA/NTF_QUATERNION）分别投递。
+  本用例在拆分模式（控制器 TRANSLATE_IMU=True，SDK 1.5.0 实测默认）下校验：
+  NTF_IMU 开关对应的数据拆成多路独立子 DataType（如 NTF_ACC/NTF_GYRO/
+  NTF_EULER_DATA/NTF_QUATERNION）分别投递。聚合模式（TRANSLATE_IMU=False）
+  由 DATA-FUNC-016 覆盖，控制器开关自身的 get/set 由 PARAM-FUNC-015 覆盖。
   子流清单与通道布局取自 spec（sample_rates.sub_streams + imu_sub_channels），
   不写死具体型号；本用例把聚合能力"拆开"校验：验证各独立子流的通道布局与合计一致。
 
@@ -122,9 +125,9 @@ def check_imu_substreams(collector, substreams, imu_channels, results):
 
     by_type = collector.by_type
 
-    # 1. 无 NTF_IMU 聚合数据类型（SDK 实际行为：拆成独立子流，而非 NTF_IMU 聚合批）
+    # 1. 无 NTF_IMU 聚合数据类型（拆分模式：按独立子流投递，而非 NTF_IMU 聚合批）
     imu_batches = by_type.get(DataType.NTF_IMU, {}).get('batches', 0)
-    add("无 NTF_IMU 聚合数据类型（拆成独立子流）", imu_batches == 0,
+    add("无 NTF_IMU 聚合数据类型（拆分模式：拆成独立子流）", imu_batches == 0,
         "NTF_IMU(0x13) 不投递，数据按独立子流投递",
         f"NTF_IMU 批次={imu_batches}")
 
@@ -150,7 +153,7 @@ def main():
     ctrl = SensorControllerInstance
 
     print("=" * 60, flush=True)
-    print("DATA-FUNC-010 NTF_IMU 聚合批通道布局", flush=True)
+    print("DATA-FUNC-010 NTF_IMU 拆分模式子流布局符合 spec（TRANSLATE_IMU=True）", flush=True)
     print("=" * 60, flush=True)
     print(f"sdk version = {ctrl.getVersion()}", flush=True)
     print(f"ble backend = {ctrl.getBLEBackendName()}", flush=True)
@@ -280,6 +283,25 @@ def main():
         except Exception:
             pass
         print("\n结论: SKIP", flush=True)
+        ctrl.terminate()
+        return
+
+    # 显式锁定拆分模式，避免控制器残留/默认聚合导致子流断言误报
+    split_status, split_txt = common.set_imu_translate_mode(ctrl, aggregate=False)
+    print(f"\n[模式] 锁定 IMU 拆分模式（TRANSLATE_IMU=True）: {split_txt}", flush=True)
+    if split_status != "ok":
+        rejected = (split_status == "rejected")
+        record(results, "锁定 IMU 拆分模式（TRANSLATE_IMU=True）",
+               None if rejected else False,
+               'ctrl.setParam("TRANSLATE_IMU","True") 返回 OK 且回读 True',
+               f"{split_txt}（{'设备/SDK 不支持该开关' if rejected else '拆分模式未生效'}）")
+        print("[SKIP] 设备/SDK 不支持 TRANSLATE_IMU 开关，跳过本用例" if rejected
+              else "[FAIL] 锁定 IMU 拆分模式失败", flush=True)
+        try:
+            sensor.disconnect()
+        except Exception:
+            pass
+        print("\n结论: " + ("SKIP" if rejected else "FAIL"), flush=True)
         ctrl.terminate()
         return
 

@@ -5,7 +5,8 @@
   - 每个用例是独立脚本，天然适合 subprocess 隔离，跑崩了不影响界面进程。
   - 脚本里的 input() 会阻塞且不换行，这里用「长时间无新字符」判定为等待人工确认，
     由界面上的「确认继续」按钮往 stdin 写回车。
-  - 结果优先取脚本末尾的「结论: PASS/FAIL」，其次用 [PASS]/[FAIL] 计数兜底。
+  - 结果优先取脚本最后的「结论: PASS/FAIL/SKIP」；无结论时按「有 [FAIL] 行 → FAIL、
+    主动停止 → STOPPED、退出码」兜底；多设备用例设备不足时按 [SKIP] 行改判为跳过。
 """
 
 from __future__ import annotations
@@ -34,6 +35,8 @@ _CONCLUSION = re.compile(r"结论[：:]\s*(PASS|FAIL|SKIP)", re.I)
 _FAIL_LINE = re.compile(r"^\s*\[FAIL\]\s*(.+)$")
 # 设备数量不足的跳过标记（多设备用例在设备不够时会打印这类行）
 _SKIP_DEVICE_LINE = re.compile(r"^\s*\[SKIP\]\s*(?:需要\s*\d+\s*台设备|设备数量检查)")
+# 执行期跳过行（零到多缩进均可）；跳过原因取第一条，去掉 [SKIP]/[跳过] 前缀后作为报告备注
+_SKIP_LINE = re.compile(r"^\s*\[(?:SKIP|跳过)\]\s*(.+)$")
 # 人工操作提示前缀（脚本里 input(">>> [人工操作] ...") 的固定开头，用于内容识别等待确认）
 _PROMPT_MARKER = ">>> [人工操作]"
 # 失败证据收集：只收日志/数据类文件，且跳过超大文件（避免 zip 卡死或撑爆磁盘）
@@ -41,40 +44,68 @@ _EVIDENCE_EXTS = (".bin", ".log", ".txt", ".csv")
 _EVIDENCE_MAX_FILE = 200 * 1024 * 1024
 
 
+def _skip_reason_fallback(lines: list[str]) -> str:
+    """没有 [SKIP]/[跳过] 行时的兜底原因：取「[结论] 不适用」及其说明，或含「不适用/跳过」的行。"""
+    for i, line in enumerate(lines):
+        s = line.strip()
+        if s.startswith("[结论]") and "不适用" in s:
+            for nxt in lines[i + 1:]:
+                t = nxt.strip()
+                if t.startswith("- 说明"):
+                    return t.split("：", 1)[-1].strip()[:120]
+            return s[len("[结论]"):].strip()[:120]
+    for line in lines:
+        s = line.strip()
+        if "不适用" in s or "跳过" in s:
+            return s.lstrip("- ").strip()[:120]
+    return ""
+
+
 def _decide_status(lines: list[str], code: int, stop_requested: bool) -> tuple[str, str]:
     """根据脚本输出与退出码判定用例状态，返回 (status, note)。
 
     规则：
       - 优先取最后一条「结论: PASS/FAIL/SKIP」；
-      - 没有结论时：主动停止 -> STOPPED，退出码 0 -> PASS，否则 FAIL；
+      - 没有结论时：存在 [FAIL] 行 -> FAIL（脚本中途 return，如未匹配到设备，
+        不能用退出码 0 判通过）；主动停止 -> STOPPED；退出码 0 -> PASS，否则 FAIL；
       - 多设备用例设备不足时脚本常仍打印「结论: PASS」，按 [SKIP] 行改判为 SKIP。
     """
     joined = "\n".join(lines)
     m = None
     for match in _CONCLUSION.finditer(joined):
         m = match
+    fail_lines = [line for line in lines if _FAIL_LINE.match(line)]
     if m:
         status = m.group(1).upper()
     elif stop_requested:
         status = "STOPPED"
+    elif fail_lines:
+        status = "FAIL"
     elif code == 0:
         status = "PASS"
     else:
         status = "FAIL"
 
     note = ""
-    for line in lines:
-        fm = _FAIL_LINE.match(line)
-        if fm:
-            note = fm.group(1).strip()[:120]
-            break
+    if fail_lines:
+        note = _FAIL_LINE.match(fail_lines[0]).group(1).strip()[:120]
 
     if status == "PASS":
         for line in lines:
             if _SKIP_DEVICE_LINE.match(line):
                 status = "SKIP"
-                note = note or line.strip()[:120]
+                note = note or _SKIP_LINE.match(line.strip()).group(1)[:120]
                 break
+
+    # 跳过用例：备注改用脚本打印的跳过原因（去掉 [SKIP]/[跳过] 前缀），便于报告直接看原因
+    if status == "SKIP":
+        for line in lines:
+            sm = _SKIP_LINE.match(line)
+            if sm:
+                note = sm.group(1).strip()[:120]
+                break
+        if not note:
+            note = _skip_reason_fallback(lines)
 
     if not note and code != 0 and status != "PASS":
         for line in reversed(lines):
@@ -192,6 +223,9 @@ class CaseRunner:
             env["SYNC_TARGET_IDENTITY"] = self.device_identity
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
+        # UTF-8 模式：让用例进程里 subprocess 的默认解码也走 UTF-8，
+        # 避免子进程写 UTF-8、父进程按系统 GBK 解码而抛 UnicodeDecodeError
+        env["PYTHONUTF8"] = "1"
         # 失败证据：每个用例一个独立日志目录，脚本 import common 时即把 SDK 日志指过去，
         # 保证 scan/connect 等早期日志也在证据里；PASS 用例结束后目录会被清掉。
         self._evidence_dir = self._make_evidence_dir()
@@ -237,17 +271,7 @@ class CaseRunner:
                 ch = self._proc.stdout.read(1)
                 if ch == "":
                     break
-                with self._buf_lock:
-                    self._buf += ch
-                    self._last_activity = time.time()
-                    if ch not in ("\n",):
-                        self._prompt_sent = False
-                    is_newline = ch == "\n"
-                if is_newline:
-                    with self._buf_lock:
-                        line = self._buf.rstrip("\r\n")
-                        self._buf = ""
-                    self._emit("output", line=line)
+                self._feed(ch)
         except (OSError, ValueError):
             pass
 
@@ -256,6 +280,8 @@ class CaseRunner:
             self._buf = ""
         if tail:
             self._emit("output", line=tail)
+            if _PROMPT_MARKER in tail:
+                self._maybe_prompt(tail)
 
         code = self._proc.wait()
         self._finish_from_output(code)
@@ -291,6 +317,39 @@ class CaseRunner:
                 else:
                     self._emit("prompt", text=pending)
 
+    def _feed(self, ch: str) -> None:
+        """逐字符喂入子进程输出；成行后单独判断该行是否为人工确认提示。"""
+        with self._buf_lock:
+            self._buf += ch
+            self._last_activity = time.time()
+        if ch != "\n":
+            return
+        with self._buf_lock:
+            line = self._buf.rstrip("\r\n")
+            self._buf = ""
+        self._emit("output", line=line)
+        # input() 的提示本身没有换行，常被并发回调输出的换行连带冲成普通日志；
+        # 只要该行出现提示前缀，就按人工确认处理，避免脚本永久阻塞在 input()。
+        if _PROMPT_MARKER in line:
+            self._maybe_prompt(line)
+        else:
+            with self._buf_lock:
+                self._prompt_sent = False
+
+    def _maybe_prompt(self, text: str) -> None:
+        """把含提示前缀的文本转成人工确认点（自动确认模式下直接回车）。"""
+        idx = text.find(_PROMPT_MARKER)
+        prompt = (text[idx:] if idx >= 0 else text).strip()
+        with self._buf_lock:
+            if self._prompt_sent:
+                return
+            self._prompt_sent = True
+        if self.auto_confirm:
+            self._emit("output", line=f"[自动确认] {prompt}")
+            self.send_enter()
+        else:
+            self._emit("prompt", text=prompt)
+
     def _emit(self, kind: str, **payload) -> None:
         if kind == "output":
             line = payload.get("line", "")
@@ -309,6 +368,7 @@ class CaseRunner:
         duration = time.time() - self._started_at
         self._save_log()
         evidence = self._collect_evidence(status)
+        ble_backend = self._script_ble_backend()
         # 服务端直接落盘：即使浏览器页面已关闭，结果也不会丢
         try:
             record_result(
@@ -319,6 +379,7 @@ class CaseRunner:
                 note=note,
                 log_path=str(self._log_path or ""),
                 evidence=evidence or "",
+                ble_backend=ble_backend,
             )
         except Exception:
             logging.getLogger("dashboard").exception("写入用例结果失败: %s", self.case.key)
@@ -331,6 +392,7 @@ class CaseRunner:
             "exit_code": exit_code,
             "log_path": self._log_path,
             "evidence": evidence,
+            "ble_backend": ble_backend,
         })
 
     def _save_log(self) -> None:
@@ -479,6 +541,16 @@ class CaseRunner:
                 out.append((path, f"temp/{entry.name}/{rel}"))
         return out
 
+    def _script_ble_backend(self) -> str:
+        """优先用本次脚本自己打印的后端名：界面进程里读到的值可能已过期
+        （dongle 插拔/系统蓝牙切换后不会刷新），会导致记录与 SDK 日志不一致。
+        """
+        for line in self._log_lines:
+            m = re.search(r"ble backend\s*=\s*(\S+)", line)
+            if m:
+                return m.group(1)
+        return str(self.extra_meta.get("ble_backend", "") or "")
+
     def _write_env_info(self, folder: Path, status: str) -> None:
         meta = self.extra_meta
         try:
@@ -486,6 +558,7 @@ class CaseRunner:
         except ValueError:
             script = self.case.path.name
         params = json.dumps(self.params, ensure_ascii=False) if self.params else "无"
+        ble_backend = self._script_ble_backend()
         lines = [
             "Sensor SDK 自动化测试证据包",
             f"时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
@@ -496,7 +569,7 @@ class CaseRunner:
             f"耗时: {time.time() - self._started_at:.1f}s",
             f"运行参数: {params}",
             f"SDK 版本: {meta.get('sdk_version', '')}",
-            f"BLE 后端: {meta.get('ble_backend', '')}",
+            f"BLE 后端: {ble_backend}",
             f"固件: {meta.get('firmware', '') or '未读取'}",
             f"Python: {platform.python_version()}",
             f"平台: {platform.platform()}",

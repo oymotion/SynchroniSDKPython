@@ -4,7 +4,8 @@
 数据来源
   1) 脚本：Generalized/**/ 与各设备专项目录下的可执行 .py（含 main() 或 __main__）
   2) 手工用例：Test Cases/Manual Cases/<型号>/NN_xxx.md 里的 ### 用例块
-两者按用例 ID 关联：脚本决定「能不能跑」，手工用例补「标题 / 优先级 / 手册状态」。
+两者按用例 ID 关联：脚本决定「能不能跑」，标题以脚本 docstring 为准；手工用例只补
+「优先级 / 手册状态」，不参与标题渲染（各型号手册编号不一致，套用会张冠李戴）。
 """
 
 from __future__ import annotations
@@ -201,26 +202,32 @@ def _normalize(name: str) -> str:
 
 
 def manual_dir_for(name_prefix: str) -> Optional[Path]:
-    """按设备 name_prefix 找对应的手工用例目录（如 Cerelax → Cerelax Pro）。"""
+    """按设备 name_prefix 找对应的手工用例目录（只做归一化后的精确匹配）。
+
+    不做前缀/包含匹配：`OB` 这类兜底前缀会误命中 `OB6000C` 的目录，
+    导致该型号显示成另一型号的手工用例。
+    """
     if not name_prefix or not MANUAL_DIR.is_dir():
         return None
     key = _normalize(name_prefix)
-    dirs = [d for d in MANUAL_DIR.iterdir() if d.is_dir()]
-    for d in dirs:
-        if _normalize(d.name) == key:
-            return d
-    for d in dirs:
-        if _normalize(d.name).startswith(key) or key.startswith(_normalize(d.name)):
+    for d in MANUAL_DIR.iterdir():
+        if d.is_dir() and _normalize(d.name) == key:
             return d
     return None
 
 
 def parse_manual_cases(directory: Optional[Path]) -> Dict[str, dict]:
-    """解析手工用例 md，返回 {用例ID: {title, status, priority, note}}。"""
+    """解析手工用例 md，返回 {用例ID: {title, status, priority, note}}。
+
+    只解析 `NN_xxx.md` 章节文件：README、排查记录表等文档里的 `###` 小节
+    （按键定义 / LED / A / B …）不是用例，混进来会虚增条目。
+    """
     out: Dict[str, dict] = {}
     if not directory or not directory.is_dir():
         return out
     for md in sorted(directory.glob("*.md")):
+        if not _CHAPTER_PREFIX.match(md.name):
+            continue
         try:
             text = md.read_text(encoding="utf-8")
         except OSError:
@@ -275,6 +282,11 @@ def _docstring_first_line(path: Path) -> str:
         return ""
     line = m.group(1).strip().splitlines()[0]
     return re.sub(r"^[A-Z]+-[A-Z]+-\d{3}[：:]\s*", "", line).strip()
+
+
+def _display_title(title: str) -> str:
+    """标题展示只裁掉句末中文句号，句内标点与其余文字保持原样。"""
+    return (title or "").strip().rstrip("。").strip()
 
 
 def _docstring_full(path: Path) -> str:
@@ -512,10 +524,11 @@ def scan_chapters(manual_index: Dict[str, dict], model: str = "",
                 chapter_id=chapter_id,
                 chapter_title=chapter_title,
                 case_id=case_id,
-                title=(manual.get("title")
-                       or (AUX_TITLES.get(script.stem) if manual_tool else "")
-                       or _docstring_first_line(script)
-                       or script.stem),
+                title=_display_title(
+                    (AUX_TITLES.get(script.stem) if manual_tool else "")
+                    or _docstring_first_line(script)
+                    or script.stem
+                ),
                 path=script,
                 auto_type="manual" if manual_tool else _auto_type_of(script, manual),
                 priority=manual.get("priority", ""),

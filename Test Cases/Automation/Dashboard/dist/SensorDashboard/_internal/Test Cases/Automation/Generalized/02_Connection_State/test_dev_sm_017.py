@@ -14,7 +14,8 @@
   3) connect 到 Ready -> init -> startDataNotification 起流
   4) 注册 onAutoReconnectingStateChange（签名 (sensor, is_auto_reconnecting)）
   5) 人工断电/移出范围 -> 观察断链
-  6) 人工恢复供电/移回范围 -> 断言设备已真正连上（deviceState==Ready 且 isDataTransfering==True）
+  6) 人工恢复供电/移回范围 -> 断言设备已真正连上（deviceState==Ready 且保持
+     READY_STABLE_SECONDS 稳定，排除设备刚上电时的瞬时 Ready）
   7) 断言回调 (sensor, True) 与 (sensor, False) 各至少一次
      （Ready 后在观察窗内继续等 False，避免收尾晚于 Ready 导致误判；同时采集 onErrorCallback）
 
@@ -37,9 +38,11 @@ from common import record, scan_and_match
 
 DISCONNECT_TIMEOUT = 60   # 断链检测超时（秒）
 RECONNECT_TIMEOUT = 120   # 自动重连恢复超时（秒）
+READY_STABLE_SECONDS = 5  # Ready 稳定性观察窗（秒）：连续保持这么久才算真正恢复
 AR_CLEAR_TIMEOUT = 90     # Ready 后等待 (sensor, False) 回调的观察窗（秒）
 TRANSFER_RECOVER_TIMEOUT = 20  # Ready 后等待数据流恢复（isDataTransfering==True）的超时（秒）
 POLL_INTERVAL = 0.2       # 轮询间隔（秒）
+PROBE_SCAN_TIMEOUT = 60      # 重连失败后取证扫描超时（秒）
 
 
 def _wait_until(cond, timeout, interval=0.5, what=""):
@@ -184,19 +187,23 @@ def main():
     print(f"\n[等待断链] 最多 {DISCONNECT_TIMEOUT}s ...", flush=True)
     state_disconnected = _wait_until(lambda: sensor.deviceState == DeviceStateEx.Disconnected,
                                      DISCONNECT_TIMEOUT, 0.5, "deviceState==Disconnected")
+    t_disc = time.time()   # 断链时刻（重连时间线基准）
     record(results, "断链后 deviceState==Disconnected", state_disconnected,
            "deviceState==Disconnected", f"state={sensor.deviceState}")
 
     # 阶段 2：人工恢复，观察回调 + 记录状态转变时刻
-    input("\n>>> [人工操作] 请【重新开启】待测设备电源（或移回范围），完成后按回车继续 ...")
-    print(f"\n[等待自动重连] 最多 {RECONNECT_TIMEOUT}s，用回调抓状态转变 ...", flush=True)
+    input("\n>>> [人工操作] 请【重新开启】待测设备电源（或移回范围），完成后按回车继续 ...\n"
+          ">>> （若按回车前设备已自动恢复也照常回车，时间线按断链时刻计算）")
+    print(f"\n[等待自动重连] 最多 {RECONNECT_TIMEOUT}s，用回调抓状态转变（计时基准=断链时刻）...", flush=True)
 
-    t0 = time.time()   # 重连计时基准时刻（后面只统计 t0 之后的回调）
+    t0 = t_disc          # 时间线基准 = 断链时刻（操作员可能在上电后、回车前就已完成重连）
+    t_obs = time.time()  # 观察窗口起点（回车后），避免人工耗时挤占 RECONNECT_TIMEOUT
 
     t_connected = None
     t_ready = None
+    ready_since = None    # 当前连续处于 Ready 的起点（稳定性判定用）
     last_state_count = 0
-    while time.time() - t0 < RECONNECT_TIMEOUT:
+    while time.time() - t_obs < RECONNECT_TIMEOUT:
         elapsed = time.time() - t0
         now_state = sensor.deviceState
 
@@ -206,44 +213,60 @@ def main():
                 if ev_ts < t0:
                     continue
                 rel = round(ev_ts - t0, 2)
-                print(f"  [t+{rel:6.2f}s] [回调抓] state={ev_st}", flush=True)
+                print(f"  [断链后 {rel:6.2f}s] [回调抓] state={ev_st}", flush=True)
                 if ev_st == DeviceStateEx.Connected and t_connected is None:
                     t_connected = ev_ts
-                    print(f"  [捕获] ★ t_connected = t+{rel:.2f}s（来自回调）", flush=True)
+                    print(f"  [捕获] ★ t_connected = 断链后 {rel:.2f}s（来自回调）", flush=True)
                 if ev_st == DeviceStateEx.Ready and t_ready is None:
                     t_ready = ev_ts
-                    print(f"  [捕获] ★ t_ready = t+{rel:.2f}s（来自回调）", flush=True)
+                    print(f"  [捕获] ★ t_ready = 断链后 {rel:.2f}s（来自回调）", flush=True)
             last_state_count = len(state_events)
 
-        # Ready 即跳出：t_ready 已被回调捕获时也立即结束，避免空转到 120s 超时
+        # Ready 需保持 READY_STABLE_SECONDS 才算真正恢复：设备刚上电时会出现
+        # 「连上 → Ready → 几秒后被固件重启踢掉」的瞬时 Ready，一见 Ready 就判成功会误报
         if now_state == DeviceStateEx.Ready:
-            if t_ready is None:
-                t_ready = time.time()
-                print(f"  [轮询兜底] t_ready = t+{elapsed:.2f}s", flush=True)
+            if ready_since is None:
+                ready_since = time.time()
+                if t_ready is None:
+                    t_ready = ready_since
+                    print(f"  [轮询兜底] t_ready = 断链后 {elapsed:.2f}s", flush=True)
+                print(f"  [稳定性观察] 出现 Ready，保持观察 {READY_STABLE_SECONDS}s ...", flush=True)
+        elif ready_since is not None:
+            print(f"  [稳定性观察] Ready 仅维持 {time.time() - ready_since:.2f}s 后变为 {now_state}，"
+                  f"判定为瞬时 Ready，继续等待重连", flush=True)
+            ready_since = None
+
+        if ready_since is not None and time.time() - ready_since >= READY_STABLE_SECONDS:
+            print(f"  [稳定性观察] Ready 已稳定 {time.time() - ready_since:.2f}s，判定重连恢复", flush=True)
             break
         time.sleep(0.2)
     else:
-        print(f"\n[超时] {RECONNECT_TIMEOUT}s 内未到达 Ready（deviceState 仍为 {sensor.deviceState}）", flush=True)
+        print(f"\n[超时] {RECONNECT_TIMEOUT}s 内未获得稳定 Ready（deviceState 仍为 {sensor.deviceState}）", flush=True)
 
-    reconnected = (sensor.deviceState == DeviceStateEx.Ready)
+    ready_stable = (ready_since is not None
+                    and time.time() - ready_since >= READY_STABLE_SECONDS)
+    reconnected = (sensor.deviceState == DeviceStateEx.Ready and ready_stable)
     state_timeline_filtered = [(round(ts - t0, 2), st) for ts, st in state_events if ts >= t0]
     print(f"\n[状态回调时间线(t0之后)] {state_timeline_filtered!r}", flush=True)
     print(f"[状态耗时]", flush=True)
     if t_connected is not None:
-        print(f"  重连起点 → Connected : {t_connected - t0:.2f}s", flush=True)
+        print(f"  断链 → Connected : {t_connected - t0:.2f}s", flush=True)
     else:
-        print(f"  重连起点 → Connected : 未被回调捕获（SDK 可能跳过了 Connected）", flush=True)
+        print(f"  断链 → Connected : 未被回调捕获（SDK 可能跳过了 Connected）", flush=True)
     if t_ready is not None:
         if t_connected is not None:
             print(f"  Connected → Ready    : {t_ready - t_connected:.2f}s", flush=True)
         else:
             print(f"  Connected → Ready    : 无法计算（未捕获 Connected）", flush=True)
-        print(f"  重连起点 → Ready      : {t_ready - t0:.2f}s", flush=True)
+        print(f"  断链 → Ready      : {t_ready - t0:.2f}s", flush=True)
     else:
         print(f"  Ready : 未到达", flush=True)
     print(f"[恢复] deviceState={sensor.deviceState}  收到 {len(events)} 次重连回调 events={[v for _, v in events]!r}", flush=True)
+    stable_txt = (f"，Ready 未稳定满 {READY_STABLE_SECONDS}s"
+                  if ready_since is not None else "，未出现 Ready")
     record(results, "自动重连后设备真正连上（deviceState==Ready）", reconnected,
-           "deviceState==Ready", f"state={sensor.deviceState}")
+           f"deviceState==Ready 且保持 {READY_STABLE_SECONDS}s",
+           f"state={sensor.deviceState}{stable_txt}")
 
     # 重连成功不能只看 deviceState==Ready：Ready 后 SDK 仍需重放 init/setParam/startDataNotification，
     # 数据流恢复才是链路真的可用的证据（与 DEV-SM-008 口径一致）。
@@ -308,6 +331,28 @@ def main():
            "重连结束时回调 (sensor, False)", false_actual)
     record(results, "回调 sensor 参数为 SensorProfile 实例", all_profile,
            "sensor 参数为 SensorProfile 实例", f"events 数量={len(events)}")
+
+    # 诊断取证：重连失败后确认设备是否仍可被发现（具备重连条件）
+    if not reconnected or sensor.deviceState != DeviceStateEx.Ready:
+        print(f"\n[诊断] 重连未恢复，取证：scan 确认设备是否仍可被发现（最多 {PROBE_SCAN_TIMEOUT}s）...", flush=True)
+        probe_cost = None
+        t_probe = time.time()
+        while time.time() - t_probe < PROBE_SCAN_TIMEOUT:
+            try:
+                found, _devices = scan_and_match(ctrl, scan_ms=2000)
+            except Exception as e:
+                found = None
+                print(f"  [诊断][scan] 抛异常 {type(e).__name__}: {e}", flush=True)
+            if found is not None:
+                probe_cost = time.time() - t_probe
+                print(f"  [诊断] 设备仍可被发现 {getattr(found, 'Name', '?')} {getattr(found, 'Address', '?')}"
+                      f"（{probe_cost:.1f}s）→ 设备具备重连条件，SDK 未再尝试重连", flush=True)
+                break
+            time.sleep(1)
+        record(results, "重连失败后设备仍可被发现（具备重连条件）",
+               True if probe_cost is not None else None,
+               "scan 能发现目标设备（证明失败与设备可用性无关）",
+               f"耗时 {probe_cost:.1f}s" if probe_cost is not None else f"{PROBE_SCAN_TIMEOUT}s 内未发现，无法取证")
 
     # 清理
     try:

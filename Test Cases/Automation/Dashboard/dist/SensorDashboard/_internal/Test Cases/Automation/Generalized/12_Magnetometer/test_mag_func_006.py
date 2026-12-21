@@ -5,6 +5,8 @@
 可自动化：auto
 
 断言采用「先有值就行」：不硬编码具体数值（通道数/采样率等），只验证字段/数据可读、有值。
+说明：本用例显式锁定控制器 TRANSLATE_IMU=True（拆分模式）验证 IMU 四路子流与磁力计/角度共存；
+聚合模式（NTF_IMU 单包）由 DATA-FUNC-016 覆盖。
 """
 import math
 import os
@@ -202,6 +204,25 @@ def main():
                f"spec channels={cap.get('channels')}，设备不支持，跳过")
         _cleanup(sensor)
         _print_summary(results)
+        ctrl.terminate()
+        return
+
+    # 显式锁定拆分模式，避免控制器残留/默认聚合导致四路子流无数据
+    split_status, split_txt = common.set_imu_translate_mode(ctrl, aggregate=False)
+    print(f"\n[模式] 锁定 IMU 拆分模式（TRANSLATE_IMU=True）: {split_txt}", flush=True)
+    if split_status != "ok":
+        rejected = (split_status == "rejected")
+        record(results, "锁定 IMU 拆分模式（TRANSLATE_IMU=True）",
+               None if rejected else False,
+               'ctrl.setParam("TRANSLATE_IMU","True") 返回 OK 且回读 True',
+               f"{split_txt}（{'设备/SDK 不支持该开关' if rejected else '拆分模式未生效'}）")
+        print("[SKIP] 设备/SDK 不支持 TRANSLATE_IMU 开关，跳过本用例" if rejected
+              else "[FAIL] 锁定 IMU 拆分模式失败", flush=True)
+        _cleanup(sensor)
+        if rejected:
+            print("\n结论: SKIP", flush=True)
+        else:
+            _print_summary(results)
         ctrl.terminate()
         return
 

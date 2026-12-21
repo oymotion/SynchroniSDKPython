@@ -41,9 +41,10 @@ def _probe_backend(backend_env):
     """在子进程里以指定后端环境变量启动 SDK，返回 (backend, stderr, returncode)。"""
     env = os.environ.copy()
     env['SENSOR_SDK_BLE_BACKEND'] = backend_env
+    env['PYTHONIOENCODING'] = 'utf-8'
     try:
         r = subprocess.run([sys.executable, '-c', BACKEND_PROBE],
-                           env=env, capture_output=True, text=True, timeout=60)
+                           env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     except Exception as e:
         return None, f"子进程异常 {type(e).__name__}: {e}", -1
     backend = None

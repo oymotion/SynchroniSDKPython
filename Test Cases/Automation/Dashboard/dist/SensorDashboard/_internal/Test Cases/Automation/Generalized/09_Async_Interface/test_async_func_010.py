@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ASYNC-FUNC-010：async/sync 混用行为明确——事件循环内同步 BLE 接口被拒绝，纯 async 路径正确。
+"""ASYNC-FUNC-010：async/sync 混用行为明确（事件循环内同步接口被拒绝）。
 
 对应用例：09_异步接口.md -> ASYNC-FUNC-010
 可自动化：auto（需待测设备上电在范围内）

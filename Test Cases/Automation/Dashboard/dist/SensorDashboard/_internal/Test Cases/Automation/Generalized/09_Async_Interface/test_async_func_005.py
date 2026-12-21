@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ASYNC-FUNC-005：asyncSetParam 设置参数成功，返回 OK，同步 getParam 可验证。
+"""ASYNC-FUNC-005：asyncSetParam 与同步一致。
 
 对应用例：09_异步接口.md -> ASYNC-FUNC-005
 可自动化：auto（需待测设备上电在范围内）
@@ -10,13 +10,19 @@
 
 流程：
   1) 确认设备开机 -> 按回车
-  2) scan 匹配设备 -> requireSensor
-  3) await sensor.asyncConnect() -> 到达 Ready
+  2) scan 匹配设备 -> 载入设备 spec，取 spec["streams"] 第一个 supported=True 且 channels>0 的流键
+  3) requireSensor -> await sensor.asyncConnect() -> 到达 Ready
   4) await sensor.asyncInit(20, 1000)
-  5) await sensor.asyncSetParam("NTF_EMG", "ON") -> 断言返回 "OK"
-  6) 同步 getParam("NTF") 校验 -> 应包含 "EMG"
-  7) await sensor.asyncSetParam("NTF_EMG", "OFF") -> 断言返回 "OK"
-  8) 同步 getParam("NTF") 校验 -> EMG 应为 OFF
+  5) await sensor.asyncSetParam(key, "ON") -> 断言返回 "OK"
+  6) 同步 getParam("NTF") 校验 -> 该流键应为 ON
+  7) await sensor.asyncSetParam(key, "OFF") -> 断言返回 "OK"
+  8) 同步 getParam("NTF") 校验 -> 该流键不应为 ON
+  9) 同步 setParam(key, "ON") 对比 -> 返回 "OK" 且 getParam 中该流键为 ON
+
+说明：
+  设参键一律来自 spec，不写死型号/流键；设备无 supported 且 channels>0 的流时记 SKIP。
+  同步 getParam/setParam 放到工作线程执行（asyncio.to_thread）：SDK 拒绝在事件循环线程上
+  做阻塞同步调用（blocking sync call from an SDK callback thread）。
 """
 
 import asyncio
@@ -43,6 +49,42 @@ def _parse_pipe(s):
     for i in range(0, len(parts) - 1, 2):
         out[parts[i]] = parts[i + 1]
     return out
+
+
+def _load_spec(target):
+    identity = common.identity_of_device(target)
+    if identity is None:
+        print("[FAIL] 无法从广播名提取 identity，无法载入设备 spec", flush=True)
+        return None
+    try:
+        return common.spec_for_identity(identity)
+    except Exception as e:
+        print(f"[FAIL] 载入设备 spec 失败（identity={identity}）: {type(e).__name__}: {e}", flush=True)
+        return None
+
+
+def _first_supported_stream(spec):
+    """spec["streams"] 第一个 supported=True 且 channels>0 的流键；无则 None。"""
+    for stream_key, cap in (spec.get("streams") or {}).items():
+        if isinstance(cap, dict) and cap.get("supported") is True and (cap.get("channels") or 0) > 0:
+            return stream_key
+    return None
+
+
+async def _sync_get_param(sensor, key):
+    """同步 getParam 放到工作线程执行，避开事件循环线程上的阻塞同步调用限制。"""
+    try:
+        return await asyncio.to_thread(sensor.getParam, key)
+    except Exception as e:
+        return f"抛异常 {type(e).__name__}: {e}"
+
+
+async def _sync_set_param(sensor, key, value):
+    """同步 setParam 放到工作线程执行，避开事件循环线程上的阻塞同步调用限制。"""
+    try:
+        return await asyncio.to_thread(sensor.setParam, key, value)
+    except Exception as e:
+        return f"抛异常 {type(e).__name__}: {e}"
 
 
 async def main_async():
@@ -91,6 +133,27 @@ async def main_async():
     addr = getattr(target, 'Address', '?')
     print(f"[扫描] 匹配到目标设备: {name} {addr}", flush=True)
     record(results, "scan 匹配到目标设备", True, "scan 返回含目标设备", f"匹配到 {name} {addr}")
+
+    # 载入设备 spec：设参键一律取 spec 中 supported=True 且 channels>0 的流，不写死型号/流键
+    spec = _load_spec(target)
+    if spec is None:
+        record(results, "载入设备 spec", False, "能从广播名提取 identity 并载入对应 spec", "spec 载入失败")
+        print("\n结论: FAIL", flush=True)
+        ctrl.terminate()
+        return
+    record(results, "载入设备 spec", True, "能从广播名提取 identity 并载入对应 spec", f"model={spec.get('model')}")
+
+    stream_key = _first_supported_stream(spec)
+    if stream_key is None:
+        print("[跳过] spec 中无 supported=True 且 channels>0 的流，本用例无可用设参键。", flush=True)
+        record(results, "spec 中存在可设参的流键", None,
+               "spec['streams'] 存在 supported=True 且 channels>0 的流键",
+               "spec['streams'] 无任何 supported 且 channels>0 的流，跳过")
+        print("\n结论: SKIP", flush=True)
+        ctrl.terminate()
+        return
+    channels = (spec.get("streams") or {}).get(stream_key, {}).get("channels")
+    print(f"[能力] 设参键 = {stream_key}（来自 spec，channels={channels}）", flush=True)
 
     # requireSensor
     sensor = ctrl.requireSensor(target)
@@ -149,76 +212,63 @@ async def main_async():
            "asyncInit(20, 1000) 返回 True", f"asyncInit() -> {ok_init}")
 
     # ---- asyncSetParam ON ----
-    print("\n[异步设置-ON] await sensor.asyncSetParam('NTF_EMG', 'ON') ...", flush=True)
+    print(f"\n[异步设置-ON] await sensor.asyncSetParam({stream_key!r}, 'ON') ...", flush=True)
     try:
-        r_on = await sensor.asyncSetParam("NTF_EMG", "ON")
+        r_on = await sensor.asyncSetParam(stream_key, "ON")
     except Exception as e:
         r_on = f"抛异常 {type(e).__name__}: {e}"
         print(f"[异步设置-ON] 抛异常 {type(e).__name__}: {e}", flush=True)
-    print(f"[异步设置-ON] sensor.asyncSetParam('NTF_EMG', 'ON') -> {r_on!r}", flush=True)
-    record(results, "asyncSetParam('NTF_EMG', 'ON') 返回 'OK'", r_on == "OK",
+    print(f"[异步设置-ON] sensor.asyncSetParam({stream_key!r}, 'ON') -> {r_on!r}", flush=True)
+    record(results, f"asyncSetParam({stream_key!r}, 'ON') 返回 'OK'", r_on == "OK",
            "asyncSetParam 返回 'OK'", f"asyncSetParam() -> {r_on!r}")
 
-    # 同步 getParam 验证 ON
+    # 同步 getParam 验证 ON（工作线程执行，避开事件循环线程上的阻塞同步调用限制）
     print("\n[同步验证-ON] getParam('NTF') ...", flush=True)
-    try:
-        ntf_str_on = sensor.getParam("NTF")
-    except Exception as e:
-        ntf_str_on = ""
-        print(f"[同步验证-ON] 抛异常 {type(e).__name__}: {e}", flush=True)
+    ntf_str_on = await _sync_get_param(sensor, "NTF")
     ntf_on = _parse_pipe(ntf_str_on)
-    v_on = ntf_on.get("NTF_EMG", "<缺失>")
+    v_on = ntf_on.get(stream_key, "<缺失>")
     print(f"[同步验证-ON] getParam('NTF') 原始字符串: {ntf_str_on!r}", flush=True)
-    print(f"[同步验证-ON] getParam('NTF') 中 NTF_EMG = {v_on}", flush=True)
-    record(results, "getParam('NTF') 中 NTF_EMG 为 ON", v_on == "ON",
-           "NTF_EMG == 'ON'", f"NTF_EMG = {v_on!r}")
+    print(f"[同步验证-ON] getParam('NTF') 中 {stream_key} = {v_on}", flush=True)
+    record(results, f"getParam('NTF') 中 {stream_key} 为 ON", v_on == "ON",
+           f"{stream_key} == 'ON'", f"{stream_key} = {v_on!r}")
 
     # ---- asyncSetParam OFF ----
-    print("\n[异步设置-OFF] await sensor.asyncSetParam('NTF_EMG', 'OFF') ...", flush=True)
+    print(f"\n[异步设置-OFF] await sensor.asyncSetParam({stream_key!r}, 'OFF') ...", flush=True)
     try:
-        r_off = await sensor.asyncSetParam("NTF_EMG", "OFF")
+        r_off = await sensor.asyncSetParam(stream_key, "OFF")
     except Exception as e:
         r_off = f"抛异常 {type(e).__name__}: {e}"
         print(f"[异步设置-OFF] 抛异常 {type(e).__name__}: {e}", flush=True)
-    print(f"[异步设置-OFF] sensor.asyncSetParam('NTF_EMG', 'OFF') -> {r_off!r}", flush=True)
-    record(results, "asyncSetParam('NTF_EMG', 'OFF') 返回 'OK'", r_off == "OK",
+    print(f"[异步设置-OFF] sensor.asyncSetParam({stream_key!r}, 'OFF') -> {r_off!r}", flush=True)
+    record(results, f"asyncSetParam({stream_key!r}, 'OFF') 返回 'OK'", r_off == "OK",
            "asyncSetParam 返回 'OK'", f"asyncSetParam() -> {r_off!r}")
 
     # 同步 getParam 验证 OFF
     print("\n[同步验证-OFF] getParam('NTF') ...", flush=True)
-    try:
-        ntf_str_off = sensor.getParam("NTF")
-    except Exception as e:
-        ntf_str_off = ""
-        print(f"[同步验证-OFF] 抛异常 {type(e).__name__}: {e}", flush=True)
+    ntf_str_off = await _sync_get_param(sensor, "NTF")
     ntf_off = _parse_pipe(ntf_str_off)
-    v_off = ntf_off.get("NTF_EMG", "<缺失>")
+    v_off = ntf_off.get(stream_key, "<缺失>")
+    off_ok = (not ntf_str_off.startswith("抛异常")) and v_off != "ON"
     print(f"[同步验证-OFF] getParam('NTF') 原始字符串: {ntf_str_off!r}", flush=True)
-    print(f"[同步验证-OFF] getParam('NTF') 中 NTF_EMG = {v_off}", flush=True)
-    record(results, "getParam('NTF') 中 NTF_EMG 为 OFF（不在通知掩码中）", v_off != "ON",
-           "NTF_EMG 不在通知掩码中（OFF 后 key 被移除）", f"NTF_EMG = {v_off!r}")
+    print(f"[同步验证-OFF] getParam('NTF') 中 {stream_key} = {v_off}", flush=True)
+    record(results, f"getParam('NTF') 中 {stream_key} 为 OFF（不在通知掩码中）", off_ok,
+           f"getParam 成功且 {stream_key} 不为 'ON'",
+           f"getParam() -> {ntf_str_off!r}，{stream_key} = {v_off!r}")
 
     # ---- 同步 setParam 对比验证 ----
-    print("\n[同步对比] 用同步 setParam 重新设置 NTF_EMG=ON 并验证 ...", flush=True)
-    try:
-        r_sync = sensor.setParam("NTF_EMG", "ON")
-        print(f"[同步对比] setParam('NTF_EMG', 'ON') -> {r_sync!r}", flush=True)
-    except Exception as e:
-        r_sync = f"抛异常 {type(e).__name__}: {e}"
-        print(f"[同步对比] 抛异常 {type(e).__name__}: {e}", flush=True)
-    record(results, "同步 setParam('NTF_EMG', 'ON') 返回 'OK'", r_sync == "OK",
+    print(f"\n[同步对比] 用同步 setParam 重新设置 {stream_key}=ON 并验证 ...", flush=True)
+    r_sync = await _sync_set_param(sensor, stream_key, "ON")
+    print(f"[同步对比] setParam({stream_key!r}, 'ON') -> {r_sync!r}", flush=True)
+    record(results, f"同步 setParam({stream_key!r}, 'ON') 返回 'OK'", r_sync == "OK",
            "setParam 返回 'OK'", f"setParam() -> {r_sync!r}")
 
-    try:
-        ntf_sync = sensor.getParam("NTF")
-    except Exception as e:
-        ntf_sync = ""
+    ntf_sync = await _sync_get_param(sensor, "NTF")
     parsed_sync = _parse_pipe(ntf_sync)
-    v_sync = parsed_sync.get("NTF_EMG", "<缺失>")
+    v_sync = parsed_sync.get(stream_key, "<缺失>")
     print(f"[同步对比] getParam('NTF') 原始字符串: {ntf_sync!r}", flush=True)
-    print(f"[同步对比] getParam('NTF') 中 NTF_EMG = {v_sync}", flush=True)
-    record(results, "同步 setParam 后 getParam('NTF') 中 NTF_EMG 为 ON", v_sync == "ON",
-           "NTF_EMG == 'ON'", f"NTF_EMG = {v_sync!r}")
+    print(f"[同步对比] getParam('NTF') 中 {stream_key} = {v_sync}", flush=True)
+    record(results, f"同步 setParam 后 getParam('NTF') 中 {stream_key} 为 ON", v_sync == "ON",
+           f"{stream_key} == 'ON'", f"{stream_key} = {v_sync!r}")
 
     # 清理
     try:

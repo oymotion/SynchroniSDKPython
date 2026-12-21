@@ -110,16 +110,6 @@
    'D:\\code\\Python\\SynchroniSDKPython\\Test '
    'Cases\\Automation\\Dashboard\\catalog.py',
    'DATA'),
-  ('Test '
-   'Cases\\Automation\\Dashboard\\evidence\\Cerelax-Pro_log_20261214_092409.txt',
-   'D:\\code\\Python\\SynchroniSDKPython\\Test '
-   'Cases\\Automation\\Dashboard\\evidence\\1214-092401_Generalized_03_Dataflow_test_data_func_005.py\\Cerelax-Pro_log_20261214_092409.txt',
-   'DATA'),
-  ('Test '
-   'Cases\\Automation\\Dashboard\\evidence\\sensor_controller_log_20261214_092402.txt',
-   'D:\\code\\Python\\SynchroniSDKPython\\Test '
-   'Cases\\Automation\\Dashboard\\evidence\\1214-092401_Generalized_03_Dataflow_test_data_func_005.py\\sensor_controller_log_20261214_092402.txt',
-   'DATA'),
   ('Test Cases\\Automation\\Dashboard\\report.py',
    'D:\\code\\Python\\SynchroniSDKPython\\Test '
    'Cases\\Automation\\Dashboard\\report.py',
@@ -139,6 +129,10 @@
   ('Test Cases\\Automation\\Generalized\\01_Control_Scan\\test_ctrl_bnd_001.py',
    'D:\\code\\Python\\SynchroniSDKPython\\Test '
    'Cases\\Automation\\Generalized\\01_Control_Scan\\test_ctrl_bnd_001.py',
+   'DATA'),
+  ('Test Cases\\Automation\\Generalized\\01_Control_Scan\\test_ctrl_bnd_002.py',
+   'D:\\code\\Python\\SynchroniSDKPython\\Test '
+   'Cases\\Automation\\Generalized\\01_Control_Scan\\test_ctrl_bnd_002.py',
    'DATA'),
   ('Test '
    'Cases\\Automation\\Generalized\\01_Control_Scan\\test_ctrl_func_001.py',
@@ -214,6 +208,10 @@
    'D:\\code\\Python\\SynchroniSDKPython\\Test '
    'Cases\\Automation\\Generalized\\01_Control_Scan\\test_ctrl_rob_001.py',
    'DATA'),
+  ('Test Cases\\Automation\\Generalized\\01_Control_Scan\\test_ctrl_rob_002.py',
+   'D:\\code\\Python\\SynchroniSDKPython\\Test '
+   'Cases\\Automation\\Generalized\\01_Control_Scan\\test_ctrl_rob_002.py',
+   'DATA'),
   ('Test '
    'Cases\\Automation\\Generalized\\01_Control_Scan\\test_ctrl_scan_all.py',
    'D:\\code\\Python\\SynchroniSDKPython\\Test '
@@ -303,6 +301,11 @@
    'Cases\\Automation\\Generalized\\02_Connection_State\\test_dev_sm_017.py',
    'D:\\code\\Python\\SynchroniSDKPython\\Test '
    'Cases\\Automation\\Generalized\\02_Connection_State\\test_dev_sm_017.py',
+   'DATA'),
+  ('Test '
+   'Cases\\Automation\\Generalized\\02_Connection_State\\test_dev_sm_018.py',
+   'D:\\code\\Python\\SynchroniSDKPython\\Test '
+   'Cases\\Automation\\Generalized\\02_Connection_State\\test_dev_sm_018.py',
    'DATA'),
   ('Test Cases\\Automation\\Generalized\\03_Dataflow\\test_data_bnd_001.py',
    'D:\\code\\Python\\SynchroniSDKPython\\Test '
@@ -364,6 +367,18 @@
    'D:\\code\\Python\\SynchroniSDKPython\\Test '
    'Cases\\Automation\\Generalized\\03_Dataflow\\test_data_func_013.py',
    'DATA'),
+  ('Test Cases\\Automation\\Generalized\\03_Dataflow\\test_data_func_014.py',
+   'D:\\code\\Python\\SynchroniSDKPython\\Test '
+   'Cases\\Automation\\Generalized\\03_Dataflow\\test_data_func_014.py',
+   'DATA'),
+  ('Test Cases\\Automation\\Generalized\\03_Dataflow\\test_data_func_015.py',
+   'D:\\code\\Python\\SynchroniSDKPython\\Test '
+   'Cases\\Automation\\Generalized\\03_Dataflow\\test_data_func_015.py',
+   'DATA'),
+  ('Test Cases\\Automation\\Generalized\\03_Dataflow\\test_data_func_016.py',
+   'D:\\code\\Python\\SynchroniSDKPython\\Test '
+   'Cases\\Automation\\Generalized\\03_Dataflow\\test_data_func_016.py',
+   'DATA'),
   ('Test Cases\\Automation\\Generalized\\03_Dataflow\\test_data_perf_001.py',
    'D:\\code\\Python\\SynchroniSDKPython\\Test '
    'Cases\\Automation\\Generalized\\03_Dataflow\\test_data_perf_001.py',
@@ -372,9 +387,25 @@
    'D:\\code\\Python\\SynchroniSDKPython\\Test '
    'Cases\\Automation\\Generalized\\03_Dataflow\\test_data_perf_002.py',
    'DATA'),
+  ('Test Cases\\Automation\\Generalized\\03_Dataflow\\test_data_perf_003.py',
+   'D:\\code\\Python\\SynchroniSDKPython\\Test '
+   'Cases\\Automation\\Generalized\\03_Dataflow\\test_data_perf_003.py',
+   'DATA'),
+  ('Test Cases\\Automation\\Generalized\\03_Dataflow\\test_data_rob_001.py',
+   'D:\\code\\Python\\SynchroniSDKPython\\Test '
+   'Cases\\Automation\\Generalized\\03_Dataflow\\test_data_rob_001.py',
+   'DATA'),
+  ('Test Cases\\Automation\\Generalized\\03_Dataflow\\test_data_rob_002.py',
+   'D:\\code\\Python\\SynchroniSDKPython\\Test '
+   'Cases\\Automation\\Generalized\\03_Dataflow\\test_data_rob_002.py',
+   'DATA'),
   ('Test Cases\\Automation\\Generalized\\04_Parameters\\test_param_bnd_001.py',
    'D:\\code\\Python\\SynchroniSDKPython\\Test '
    'Cases\\Automation\\Generalized\\04_Parameters\\test_param_bnd_001.py',
+   'DATA'),
+  ('Test Cases\\Automation\\Generalized\\04_Parameters\\test_param_bnd_002.py',
+   'D:\\code\\Python\\SynchroniSDKPython\\Test '
+   'Cases\\Automation\\Generalized\\04_Parameters\\test_param_bnd_002.py',
    'DATA'),
   ('Test Cases\\Automation\\Generalized\\04_Parameters\\test_param_func_001.py',
    'D:\\code\\Python\\SynchroniSDKPython\\Test '
@@ -420,10 +451,34 @@
    'D:\\code\\Python\\SynchroniSDKPython\\Test '
    'Cases\\Automation\\Generalized\\04_Parameters\\test_param_func_011.py',
    'DATA'),
+  ('Test Cases\\Automation\\Generalized\\04_Parameters\\test_param_func_012.py',
+   'D:\\code\\Python\\SynchroniSDKPython\\Test '
+   'Cases\\Automation\\Generalized\\04_Parameters\\test_param_func_012.py',
+   'DATA'),
+  ('Test Cases\\Automation\\Generalized\\04_Parameters\\test_param_func_013.py',
+   'D:\\code\\Python\\SynchroniSDKPython\\Test '
+   'Cases\\Automation\\Generalized\\04_Parameters\\test_param_func_013.py',
+   'DATA'),
+  ('Test Cases\\Automation\\Generalized\\04_Parameters\\test_param_func_014.py',
+   'D:\\code\\Python\\SynchroniSDKPython\\Test '
+   'Cases\\Automation\\Generalized\\04_Parameters\\test_param_func_014.py',
+   'DATA'),
+  ('Test Cases\\Automation\\Generalized\\04_Parameters\\test_param_func_015.py',
+   'D:\\code\\Python\\SynchroniSDKPython\\Test '
+   'Cases\\Automation\\Generalized\\04_Parameters\\test_param_func_015.py',
+   'DATA'),
+  ('Test Cases\\Automation\\Generalized\\04_Parameters\\test_param_rob_001.py',
+   'D:\\code\\Python\\SynchroniSDKPython\\Test '
+   'Cases\\Automation\\Generalized\\04_Parameters\\test_param_rob_001.py',
+   'DATA'),
   ('Test Cases\\Automation\\Generalized\\05_MultiDevice\\multi_common.py',
    'D:\\code\\Python\\SynchroniSDKPython\\Test '
    'Cases\\Automation\\Generalized\\05_MultiDevice\\multi_common.py',
    'DATA'),
+  ('Test Cases\\Automation\\Generalized\\05_MultiDevice\\test_multi_bnd_001.py',
+   'D:\\code\\Python\\SynchroniSDKPython\\Test '
+   'Cases\\Automation\\Generalized\\05_MultiDevice\\test_multi_bnd_001.py',
+   'DATA'),
   ('Test '
    'Cases\\Automation\\Generalized\\05_MultiDevice\\test_multi_func_001.py',
    'D:\\code\\Python\\SynchroniSDKPython\\Test '
@@ -468,6 +523,10 @@
    'Cases\\Automation\\Generalized\\05_MultiDevice\\test_multi_func_009.py',
    'D:\\code\\Python\\SynchroniSDKPython\\Test '
    'Cases\\Automation\\Generalized\\05_MultiDevice\\test_multi_func_009.py',
+   'DATA'),
+  ('Test Cases\\Automation\\Generalized\\05_MultiDevice\\test_multi_rob_001.py',
+   'D:\\code\\Python\\SynchroniSDKPython\\Test '
+   'Cases\\Automation\\Generalized\\05_MultiDevice\\test_multi_rob_001.py',
    'DATA'),
   ('Test '
    'Cases\\Automation\\Generalized\\06_Bin_Record_Replay\\test_bin_bnd_001.py',
@@ -560,6 +619,10 @@
    'D:\\code\\Python\\SynchroniSDKPython\\Test '
    'Cases\\Automation\\Generalized\\07_Battery_Log\\test_batt_func_004.py',
    'DATA'),
+  ('Test Cases\\Automation\\Generalized\\07_Battery_Log\\test_log_bnd_001.py',
+   'D:\\code\\Python\\SynchroniSDKPython\\Test '
+   'Cases\\Automation\\Generalized\\07_Battery_Log\\test_log_bnd_001.py',
+   'DATA'),
   ('Test Cases\\Automation\\Generalized\\07_Battery_Log\\test_log_func_001.py',
    'D:\\code\\Python\\SynchroniSDKPython\\Test '
    'Cases\\Automation\\Generalized\\07_Battery_Log\\test_log_func_001.py',
@@ -579,6 +642,10 @@
   ('Test Cases\\Automation\\Generalized\\07_Battery_Log\\test_log_func_005.py',
    'D:\\code\\Python\\SynchroniSDKPython\\Test '
    'Cases\\Automation\\Generalized\\07_Battery_Log\\test_log_func_005.py',
+   'DATA'),
+  ('Test Cases\\Automation\\Generalized\\07_Battery_Log\\test_log_rob_001.py',
+   'D:\\code\\Python\\SynchroniSDKPython\\Test '
+   'Cases\\Automation\\Generalized\\07_Battery_Log\\test_log_rob_001.py',
    'DATA'),
   ('Test '
    'Cases\\Automation\\Generalized\\09_Async_Interface\\test_async_func_001.py',

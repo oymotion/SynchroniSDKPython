@@ -16,13 +16,13 @@
 | 能力 | 判定字段（DeviceInfo） | 假设 | 状态 |
 |------|------------------------|------|------|
 | 肌电 EMG | `EmgChannelCount > 0` | 支持 | 适用 |
-| 手势 GEST | 起流后看 `NTF_GEST` 是否有数据 | 支持，与 EMG 互斥 | 待确认 |
+| 手势 GEST | `NTF_GEST` 是否有数据（无采样率参数，固定 15.625Hz） | 支持；EMG 最高档同时开 GEST 可能异常（芯片算力限制，测 EMG 采样率前先关 GEST） | 适用 |
 | 加速度 ACC | `AccChannelCount > 0` | 支持 | 适用 |
 | 陀螺仪 GYRO | `GyroChannelCount > 0` | 支持 | 适用 |
 | 欧拉角 Euler | `EulerChannelCount > 0` | 支持 | 适用 |
 | 四元数 Quat | `QuatChannelCount > 0` | 支持 | 适用 |
-| 聚合 IMU（`NTF_IMU`） | `ImuChannelCount > 0` | 支持（13 通道 acc3+gyro3+euler3+quat4） | 适用 |
-| 磁角度 MAG_ANGLE | `MagAngleChannelCount > 0` | 不支持（无磁力计） | 不支持 |
+| 聚合 IMU（`NTF_IMU`） | `ImuChannelCount > 0` | 支持（13 通道 acc3+gyro3+euler3+quat4）；无 `NTF_IMU` 独立数据类型，按 ACC/GYRO/EULER/QUAT 四路 DataType 投递，统一由 `NTF_IMU` 开关控制 | 适用 |
+| 磁角度 MAG_ANGLE | `MagAngleChannelCount > 0` | 不支持（无磁力计；1.5.0 起拆分为 MAG/ANGLE 两路，均不支持） | 不支持 |
 | 阻抗 IMPEDANCE | `ImpeChannelCount > 0` | 支持（8 通道电极接触检测） | 适用 |
 | EEG/ECG/PPG/SpO2/BRTH | 对应 `ChannelCount > 0` | 不支持（0） | 不支持 |
 

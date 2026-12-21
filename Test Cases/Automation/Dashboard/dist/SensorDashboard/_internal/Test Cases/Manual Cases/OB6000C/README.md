@@ -24,15 +24,15 @@
 | 陀螺仪 GYRO | `GyroChannelCount > 0` | 支持（3 通道） | 适用 |
 | 欧拉角 Euler | `EulerChannelCount > 0` | 支持（3 通道） | 适用 |
 | 四元数 Quat | `QuatChannelCount > 0` | 支持（4 通道 wxyz） | 适用 |
-| 聚合 IMU（NTF_IMU） | `ImuChannelCount > 0` | 支持（13 通道 = acc3+gyro3+euler3+quat4） | 适用 |
+| 聚合 IMU（NTF_IMU） | `ImuChannelCount > 0` | 支持（13 通道 = acc3+gyro3+euler3+quat4）；按四路独立 DataType 投递，统一由 `NTF_IMU` 开关控制 | 适用 |
 | 肌电 EMG | `EmgChannelCount > 0` | 不支持（脑电设备） | 不支持 |
 | 手势 GEST | 起流后看 NTF_GEST | 不支持（脑电设备） | 不支持 |
-| 磁角度 MAG_ANGLE | `MagAngleChannelCount > 0` | 不支持（无磁力计） | 不支持 |
+| 磁角度 MAG_ANGLE | `MagAngleChannelCount > 0` | 不支持（无磁力计；1.5.0 起拆分为 MAG/ANGLE 两路，均不支持） | 不支持 |
 | 阻抗 IMPEDANCE | `ImpeChannelCount > 0` | 支持（32 通道电极接触检测） | 适用 |
 | PPG/SpO2 | `PpgChannelCount`/`Spo2ChannelCount > 0` | 不支持 | 不支持 |
 | 呼吸 BRTH | `BrthChannelCount > 0` | 不支持 | 不支持 |
 
-> 与 gForceUltra-E 的关键差异：OB6000C 是 EEG 脑电设备，**不支持 EMG/GEST/ECG/PPG/SpO2/BRTH/MAG_ANGLE**，但**支持 NTF_GFORCE_ACC/GYRO/EULER/QUAT 独立开关与 NTF_IMU 聚合（13 通道）**。核心采样率参数为 `EEG_SAMPLE_RATE`（250，唯一）与 `IMU_SAMPLE_RATE`（50，唯一）。
+> 与 gForceUltra-E 的关键差异：OB6000C 是 EEG 脑电设备，**不支持 EMG/GEST/ECG/PPG/SpO2/BRTH/MAG_ANGLE**；IMU 为 13 通道（acc3+gyro3+euler3+quat4），**无 NTF_GFORCE_* 独立开关**，统一由 `NTF_IMU` 控制并按四路 DataType 投递。核心采样率参数为 `EEG_SAMPLE_RATE`（250，唯一）与 `IMU_SAMPLE_RATE`（50，唯一）。
 
 ## 环境与前置条件
 

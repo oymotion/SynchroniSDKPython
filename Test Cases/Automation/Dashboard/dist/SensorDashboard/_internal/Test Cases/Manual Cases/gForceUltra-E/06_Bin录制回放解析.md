@@ -88,12 +88,12 @@
 ### BIN-FUNC-009 回放还原 startTimeStamp/delay 与实收一致
 - **优先级**：P1
 - **测试目的**：验证回放保真度。
-- **流程与逻辑**：对比回放与实收的 `startTimeStamp/delay`。
-- **预期结果**：一致。
+- **流程与逻辑**：对比回放与实收的 `startTimeStamp/delay`：LIVE 端取最后一批有效数据的 `(startTimeStamp, delay)`，回放端（独立子进程、fresh profile）取首批有效数据，两者严格相等。
+- **预期结果**：回放还原的 `(startTimeStamp, delay)` 与实收严格一致；已知缺陷 7101——回放会重新生成 `startTimeStamp` 而非还原 bin 原值，此时判 FAIL 并关联问题 7101。
 - **有效性说明**：回放时间戳还原。
 - **可自动化**：auto
 - **人工介入**：无
-- **测试结果**：失败，问题 7101，需要与开发确认
+- **测试结果**：失败 问题 7101 未修复
 
 ### BIN-FUNC-010 multiReplayBinFile 多文件同步回放
 - **优先级**：P1

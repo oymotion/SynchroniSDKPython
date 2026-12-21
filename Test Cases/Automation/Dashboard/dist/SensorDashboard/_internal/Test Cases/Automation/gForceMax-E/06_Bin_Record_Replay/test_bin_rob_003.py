@@ -73,7 +73,7 @@ def _run_worker(bin_path, mode, realtime=False, timeout=180):
     if mode == "summary":
         cmd += ["--realtime", "true" if realtime else "false"]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, PYTHONIOENCODING="utf-8"), timeout=timeout)
         lines = [ln for ln in (proc.stdout or "").splitlines() if ln.strip()]
         if not lines:
             return {"ok": False, "error": "子进程无 stdout",
