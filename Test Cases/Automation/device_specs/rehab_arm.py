@@ -34,8 +34,9 @@ DeviceInfo 声明支持的能力（ChannelCount>0）：
     权威 key 列表取自 `getParam("NTF")`。
   - 磁力计无独立 setParam 开关（`NTF_MAG` 返回 Not supported）；磁力计随 `NTF_IMU`
     聚合开关起停（`setParam("NTF_IMU","OFF")`→OK，MAG 与 ACC/GYRO/EULER/QUAT 一起停）。
-  - 无 NTF_IMU(0x13) 独立数据类型投递：IMU 数据按 acc/gyro/euler/quat 四路 DataType
-    独立投递（与 gForceMax-E/gForceUltra-E 新固件一致），DeviceInfo.ImuChannelCount=13 是聚合声明。
+  - 投递形态由控制器 TRANSLATE_IMU 决定：拆分（默认 True）按 acc/gyro/euler/quat
+    四路 DataType 独立投递；聚合（False）以单个 NTF_IMU(0x13) 聚合批投递。
+    DeviceInfo.ImuChannelCount=13 是聚合声明。
   - 角度(1ch/250Hz) 与磁力计(3ch/10Hz) 为独立流，不并入 IMU 聚合（13 = 3+3+3+4）。
   - 纯运动/姿态设备：无 EMG/EEG/ECG/PPG/SpO2/呼吸/阻抗/手势（均 ChannelCount=0）。
   - 角度：单位 deg（度），量程约 [锐角值, 180°]：展开（伸直）≈180° 为上限，屈起≈某锐角值
@@ -75,7 +76,7 @@ SPEC = {
         "NTF_SPO2":         {"supported": False, "channels": 0},   # 无 SpO2
     },
 
-    # ===== NTF_IMU 聚合流的子通道组成（无独立 NTF_IMU 数据类型，按四路独立投递）=====
+    # ===== NTF_IMU 聚合流的子通道组成（拆分模式按四路独立投递，聚合模式为 NTF_IMU 聚合批）=====
     "imu_sub_channels": {
         "AccChannelCount":   3,   # 加速度 3 轴
         "GyroChannelCount":  3,   # 陀螺仪 3 轴（DeviceInfo.GyroChannelCount 未声明，实测有数据）
@@ -95,8 +96,9 @@ SPEC = {
         "IMU_SAMPLE_RATE": {
             "rates": ["50"], "default": "50",
             "stream": "NTF_IMU", "settable": False, "co_stream": None,
-            # 无 NTF_IMU 独立数据类型：IMU 数据按四路 DataType 投递，
-            # 采样率统计需聚合这四路（与 DeviceInfo.ImuChannelCount=13 一致）。
+            # 拆分模式（TRANSLATE_IMU=True，默认）按四路 DataType 投递，
+            # 采样率统计需合并这四路（与 DeviceInfo.ImuChannelCount=13 一致）；
+            # 聚合模式（TRANSLATE_IMU=False）以单个 NTF_IMU(0x13) 聚合批投递。
             "sub_streams": ["NTF_ACC", "NTF_GYRO", "NTF_EULER_DATA", "NTF_QUATERNION"],
         },
         "ANGLE_SAMPLE_RATE": {

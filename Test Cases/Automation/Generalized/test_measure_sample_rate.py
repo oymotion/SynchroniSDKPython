@@ -15,9 +15,11 @@
 要点：
   - 采样率来源统一为 spec["sample_rates"]（含固定 1Hz 的 IMPEDANCE），脚本不硬编码。
   - stream 既是 setParam("NTF_XXX","ON") 开关 key，也是 DataType.NTF_XXX 类型名。
-  - 聚合流：spec 中带 sub_streams 的条目（如 IMU）无独立 DataType，数据按多路子流投递，
-    脚本按 sub_streams 合并统计（unique 取全局首末不重复计数，通道数求和），
-    同时按各子流单独统计采样率作对照，校验子流是否共享同一采样时钟（不一致即子流错位/不同步）。
+  - 聚合流：spec 中带 sub_streams 的条目（如 IMU）投递形态由控制器 TRANSLATE_IMU 决定：
+    默认聚合模式（IMU_AGGREGATE=1，TRANSLATE_IMU=False）按 NTF_IMU(0x13) 聚合批统计；
+    设 IMU_AGGREGATE=0（拆分，TRANSLATE_IMU=True）时按 sub_streams 多路子流合并统计
+    （unique 取全局首末不重复计数，通道数求和），并逐子流单独统计采样率作对照，
+    校验子流是否共享同一采样时钟（不一致即子流错位/不同步）。
   - 多流并测：所有流全程 ON，同一次起流里各 DataType 同时到达，用多路分桶一起统计。
   - 只设没测的档（从最高档倒序对齐）：某流 i >= len(rates) 时不再 setParam 采样率（流仍保持 ON 在流），
     只对本次新设档的流出结果；固定流只在第 0 次会话测一次。
@@ -31,6 +33,11 @@
   python test_measure_sample_rate.py
   python test_measure_sample_rate.py 80E1            # 指定目标设备 identity
   python test_measure_sample_rate.py 80E1 1000       # 只跑 1000Hz 这一档（第二档）
+
+环境变量：
+  MEASURE_SECONDS=60     # 缩短正式采集窗口（默认 1800s）
+  IMU_AGGREGATE=0        # 默认合并：控制器 setParam("TRANSLATE_IMU","False")，数据按 NTF_IMU 聚合 13 通道统计；
+                         # 设 0 才走拆分（ACC/GYRO/EULER/QUAT 四路 + 子流一致性对照）
 
 前置条件：
   - 主机蓝牙已开启（或 USB dongle 已就绪）
@@ -60,6 +67,7 @@ WARMUP_SECONDS = common.env_float("WARMUP_SECONDS", 10.0)          # 起流后�
 READY_TIMEOUT = 15             # 连接后等待 Ready 超时（秒）
 FIRST_DATA_TIMEOUT = 10        # 起流后等待首批数据超时（秒）
 SAMPLE_RATE_TOLERANCE = 0.001  # 采样率偏差容差 ±0.1%（千分之一）
+IMU_AGGREGATE = common.env_int("IMU_AGGREGATE", 1)  # 默认 1=IMU 合并（TRANSLATE_IMU=False，按 NTF_IMU 聚合 13 通道统计）；设 0 则拆分
 
 
 def _load_spec(target):
@@ -366,7 +374,7 @@ def _mk(key, rate, stream, co_stream=None, sub_streams=None):
         "co_stream": co_stream,   # 伴随流（随主流量打包投递）非 None；其设备时间戳不可信
         "label": f"{label_stream}@{rate}",
         "dt_type": dt_type,
-        "sub_dt_types": sub_dt_types,  # 聚合流：无 NTF_IMU 独立类型时，按多路 DataType 聚合统计
+        "sub_dt_types": sub_dt_types,  # 聚合流拆分子流类型：IMU_AGGREGATE=0（拆分）时按多路 DataType 聚合统计
     }
 
 
@@ -454,6 +462,16 @@ def main():
         ctrl.terminate()
         return
     print("[dongle] 提醒：已确认 backend 为 USB dongle（稳定性测试仅支持 dongle），继续执行。", flush=True)
+
+    # IMU 拆分开关（控制器级）：TRANSLATE_IMU=False -> 不拆分，按 NTF_IMU 聚合 13 通道投递
+    if IMU_AGGREGATE:
+        try:
+            _r = ctrl.setParam("TRANSLATE_IMU", "False")
+            print(f"[IMU] setParam(TRANSLATE_IMU, False) -> {_r}", flush=True)
+        except Exception as e:
+            print(f"[FAIL] setParam(TRANSLATE_IMU, False) 抛异常 {type(e).__name__}: {e}", flush=True)
+            ctrl.terminate()
+            return
 
     # 受控日志/bin 目录：Sample Rate Result
     os.makedirs(RESULT_DIR, exist_ok=True)
@@ -736,10 +754,16 @@ def main():
         #   测不出真实偏差），故只作「固件自报」对比，不参与主判定。
         session_rates = {}  # stream -> (actual, expected, unique)，用于本会话两流相对时钟偏移
         for it in ok_targets:
-            dt_key = it["sub_dt_types"] if it.get("sub_dt_types") else it["dt_type"]
+            # IMU_AGGREGATE=1：不拆分，按 NTF_IMU 聚合类型统计；否则按子流合并
+            dt_key = DataType.NTF_IMU if (IMU_AGGREGATE and it.get("sub_dt_types")) \
+                else (it["sub_dt_types"] if it.get("sub_dt_types") else it["dt_type"])
             unique, dur_host, dur_abs, delivered, ch = collector.result_for(dt_key)
             if unique <= 0:
-                summaries.append((it["label"], None, f"未收到 {it['stream']} 数据（唯一样本={unique}）"))
+                if IMU_AGGREGATE and it.get("sub_dt_types"):
+                    summaries.append((it["label"], False,
+                                      "IMU_AGGREGATE=1 但未收到 NTF_IMU 聚合数据（TRANSLATE_IMU=False 可能未生效）"))
+                else:
+                    summaries.append((it["label"], None, f"未收到 {it['stream']} 数据（唯一样本={unique}）"))
                 continue
             win_dur = t_end - t_start
             denom = win_dur
@@ -767,7 +791,10 @@ def main():
                                   f"样本空洞={lost_samples:.0f}（索引跨度={_u} 实收每通道={_recv:.0f}，"
                                   f"空洞率={lost_rate:.3%}）"))
             # 子流对照：聚合流按各子流单独算采样率，校验是否共享同一时钟（与聚合值对照）
-            if it.get("sub_dt_types"):
+            if it.get("sub_dt_types") and IMU_AGGREGATE:
+                print("      [子流] IMU_AGGREGATE=1：已关闭拆分（TRANSLATE_IMU=False），仅按 NTF_IMU 聚合统计",
+                      flush=True)
+            elif it.get("sub_dt_types"):
                 sub_rows = []
                 for sub_dt in it["sub_dt_types"]:
                     su, _sdh, _sda, sdel, sch = collector.result_for(sub_dt)

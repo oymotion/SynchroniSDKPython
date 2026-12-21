@@ -13,7 +13,8 @@
   2) scan -> requireSensor -> 显式设置 autoReconnect=False 并断言读回
   3) connect 到 Ready -> init -> startDataNotification 起流
   4) 人工断电/移出范围 -> 观察断链（Disconnected + onErrorCallback）
-  5) 人工恢复供电/移回范围 -> 观察窗口内确认【不】自动重连（未回到 Ready、onAutoReconnect 0 次）
+  5) 人工恢复供电/移回范围 -> 轮询 scan 确认设备已重新可被发现（具备重连条件）->
+     15s 观察窗口内确认【不】自动重连（未回到 Ready、onAutoReconnect 0 次、isAutoReconnecting False）
 """
 
 import os
@@ -28,7 +29,8 @@ from sensor import *
 import config
 
 DISCONNECT_TIMEOUT = 60     # 断链检测超时（秒）
-NO_RECONNECT_WINDOW = 30    # 观察窗口（秒），确认不自动重连
+NO_RECONNECT_WINDOW = 15    # 观察窗口（秒），确认具备重连条件后仍不自动重连
+DISCOVER_TIMEOUT = 90    # 重新上电后等待设备重新可被发现的超时（秒）
 
 from common import record, scan_and_match
 
@@ -214,24 +216,53 @@ def main():
 
     input("\n>>> [暂停检查] 请确认待测设备是否被其它连接/程序【占用】（如被其它测试脚本或 BLE 客户端连走），确认后按回车继续观察 ...")
 
-    print(f"\n[观察不自动重连] 观察窗口 {NO_RECONNECT_WINDOW}s ...", flush=True)
-    reached_ready = False
-    t0 = time.time()
-    while time.time() - t0 < NO_RECONNECT_WINDOW:
-        if sensor.deviceState == DeviceStateEx.Ready:
-            reached_ready = True
-            print("  [观察] 检测到 deviceState==Ready（出现自动重连），提前结束观察", flush=True)
+    # 先确认设备已重新可被发现（具备重连条件），否则“未重连”不成立
+    print(f"\n[确认重连条件] 轮询 scan 等待待测设备重新可被发现（最多 {DISCOVER_TIMEOUT}s）...", flush=True)
+    discoverable = False
+    t_scan = time.time()
+    while time.time() - t_scan < DISCOVER_TIMEOUT:
+        try:
+            found, _devices = scan_and_match(ctrl, scan_ms=2000)
+        except Exception as e:
+            found = None
+            print(f"  [scan] 抛异常 {type(e).__name__}: {e}", flush=True)
+        if found is not None:
+            discoverable = True
+            print(f"  [scan] 已发现 {getattr(found, 'Name', '?')} {getattr(found, 'Address', '?')}"
+                  f"（耗时 {time.time() - t_scan:.1f}s）", flush=True)
             break
-        time.sleep(0.5)
+        time.sleep(1)
 
-    print(f"[观察] deviceState={sensor.deviceState} onAutoReconnect {len(reconnects)} 次 状态序列 {[str(s) for s in states]}", flush=True)
+    record(results, "重新上电后设备可被扫描发现（具备重连条件）",
+           True if discoverable else None,
+           "scan 能重新发现目标设备",
+           f"耗时 {time.time() - t_scan:.1f}s" if discoverable else f"{DISCOVER_TIMEOUT}s 内未发现")
 
-    record(results, "恢复供电后未自动重连（deviceState 保持 Disconnected）", not reached_ready,
-           "观察窗口内 deviceState 不回到 Ready",
-           f"state={sensor.deviceState} 状态序列={[str(s) for s in states]}")
-    record(results, "onAutoReconnect 未触发（0 次）", len(reconnects) == 0,
-           "onAutoReconnect 触发 0 次",
-           f"触发 {len(reconnects)} 次 restore={reconnects!r}")
+    if not discoverable:
+        print("[跳过] 设备未重新可被发现，无法验证「不自动重连」", flush=True)
+    else:
+        print(f"\n[观察不自动重连] 观察窗口 {NO_RECONNECT_WINDOW}s ...", flush=True)
+        reached_ready = False
+        t0 = time.time()
+        while time.time() - t0 < NO_RECONNECT_WINDOW:
+            if sensor.deviceState == DeviceStateEx.Ready:
+                reached_ready = True
+                print("  [观察] 检测到 deviceState==Ready（出现自动重连），提前结束观察", flush=True)
+                break
+            time.sleep(0.5)
+
+        print(f"[观察] deviceState={sensor.deviceState} onAutoReconnect {len(reconnects)} 次 "
+              f"状态序列 {[str(s) for s in states]}", flush=True)
+        record(results, "具备重连条件下未自动重连（deviceState 保持 Disconnected）", not reached_ready,
+               "观察窗口内 deviceState 不回到 Ready",
+               f"state={sensor.deviceState} 状态序列={[str(s) for s in states]}")
+        record(results, "onAutoReconnect 未触发（0 次）", len(reconnects) == 0,
+               "onAutoReconnect 触发 0 次",
+               f"触发 {len(reconnects)} 次 restore={reconnects!r}")
+        is_ar = sensor.isAutoReconnecting
+        print(f"[观察] isAutoReconnecting={is_ar}", flush=True)
+        record(results, "isAutoReconnecting 保持 False", is_ar is False,
+               "isAutoReconnecting == False", f"isAutoReconnecting={is_ar}")
 
     # 清理
     try:

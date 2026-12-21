@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""DEV-SM-011：多台设备同时 connect 互不干扰。
+"""DEV-SM-011：多台设备同时 connect 互不干扰（≥2 台）。
 
 对应用例：02_连接与状态机.md -> DEV-SM-011
 可自动化：auto（需 TARGET_IDENTITY 中配置 ≥2 台设备 identity，如 "80F9,80F3"）

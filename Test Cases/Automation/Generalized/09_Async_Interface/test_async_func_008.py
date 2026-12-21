@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ASYNC-FUNC-008：asyncStartDataNotification 起流成功，回调收到数据，asyncStopDataNotification 停流成功。
+"""ASYNC-FUNC-008：asyncStartDataNotification 起流。
 
 对应用例：09_异步接口.md -> ASYNC-FUNC-008
 可自动化：auto（需待测设备上电在范围内）

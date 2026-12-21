@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import html
 import platform
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -80,6 +81,50 @@ def _badge(status: str) -> str:
     return f'<span class="badge {cls}">{label}</span>'
 
 
+# 跳过原因行：兼容顶格/缩进的 [SKIP]/[跳过]
+_SKIP_LINE = re.compile(r"^\s*\[(?:SKIP|跳过)\]\s*(.+)$")
+
+
+def _reason_from_lines(lines: List[str]) -> str:
+    """从脚本输出里提取跳过原因：优先 [SKIP]/[跳过] 行，其次「[结论] 不适用」的说明。"""
+    for line in lines:
+        m = _SKIP_LINE.match(line)
+        if m:
+            return m.group(1).strip()
+    for i, line in enumerate(lines):
+        s = line.strip()
+        if s.startswith("[结论]") and "不适用" in s:
+            for nxt in lines[i + 1:]:
+                t = nxt.strip()
+                if t.startswith("- 说明"):
+                    return t.split("：", 1)[-1].strip()
+            return s[len("[结论]"):].strip()
+    for line in lines:
+        s = line.strip()
+        if "不适用" in s or "跳过" in s:
+            return s.lstrip("- ").strip()
+    return ""
+
+
+def _skip_note(rec: dict) -> str:
+    """跳过用例的备注：结果里没存原因时回读该用例日志补上，避免报告只写「跳过」不说原因。"""
+    note = (rec.get("note") or "").strip()
+    if note:
+        return note
+    log_path = rec.get("log_path") or ""
+    if log_path:
+        try:
+            path = Path(log_path)
+            if path.is_file():
+                reason = _reason_from_lines(
+                    path.read_text(encoding="utf-8", errors="replace").splitlines())
+                if reason:
+                    return reason
+        except OSError:
+            pass
+    return "脚本未注明跳过原因"
+
+
 def _scope_counts(cases: List[CaseInfo]) -> Dict[str, int]:
     """按用例 ID 中的类型段统计：边界/性能/鲁棒性单列，其余归入功能用例。"""
     def count(token: str) -> int:
@@ -107,7 +152,7 @@ def generate_report(
 ) -> Path:
     """按章节 + 结果生成报告，返回报告文件路径。
 
-    只包含 results 中有结果的用例（即本次运行过的部分），备注只填脚本给出的失败原因。
+    只包含 results 中有结果的用例（即本次运行过的部分），备注填脚本给出的失败/跳过原因。
     """
     active_chapters = [ch for ch in chapters if any(c.key in results for c in ch.cases)]
     all_cases: List[CaseInfo] = [
@@ -118,6 +163,15 @@ def generate_report(
         rec = results.get(case.key) or {}
         status = rec.get("status", "")
         counts[status] = counts.get(status, 0) + 1
+
+    # BLE 后端按报告内各用例实际执行时记录的值汇总（同一后端只显示一次）；
+    # 老结果没有记录时回退到导出时读到的当前后端。
+    backends: List[str] = []
+    for case in all_cases:
+        value = str((results.get(case.key) or {}).get("ble_backend") or "").strip()
+        if value and value not in backends:
+            backends.append(value)
+    ble_label = " + ".join(backends) or (ble_backend or "—")
 
     total = len(all_cases)
     fail = counts["FAIL"] + counts["ERROR"]
@@ -149,7 +203,7 @@ def generate_report(
         for case in chapter_cases:
             rec = results.get(case.key) or {}
             status = rec.get("status", "")
-            note = _esc(rec.get("note") or "")
+            note = _esc(_skip_note(rec) if status == "SKIP" else (rec.get("note") or ""))
             rows.append(
                 "<tr>"
                 f'<td class="mono">{_esc(case.case_id)}</td>'
@@ -209,7 +263,7 @@ def generate_report(
       <tr><td>设备固件</td><td>{_esc(firmware or '—')}</td></tr>
       <tr><td>设备型号</td><td>{_esc(model)}</td></tr>
       <tr><td>设备 MAC</td><td>{_esc(device_mac or '未登记')}{'（' + _esc(device_label) + '）' if device_label else ''}</td></tr>
-      <tr><td>BLE 后端</td><td>{_esc(ble_backend or '—')}</td></tr>
+      <tr><td>BLE 后端</td><td>{_esc(ble_label)}</td></tr>
       <tr><td>Python 版本</td><td>{_esc(platform.python_version())}</td></tr>
       <tr><td>操作系统</td><td>{_esc(platform.system() + ' ' + platform.release())}</td></tr>
     </table>

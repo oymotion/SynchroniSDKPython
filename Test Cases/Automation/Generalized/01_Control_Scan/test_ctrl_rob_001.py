@@ -69,7 +69,7 @@ def main():
     print(f"\n[执行] 子进程循环 {LOOP_COUNT} 次 startScan/stopScan ...", flush=True)
     try:
         r = subprocess.run([sys.executable, '-c', PROBE],
-                           capture_output=True, text=True, timeout=TIMEOUT)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, PYTHONIOENCODING="utf-8"), timeout=TIMEOUT)
         rc = r.returncode
         out = r.stdout or ''
         err = r.stderr or ''

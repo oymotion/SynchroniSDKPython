@@ -18,7 +18,8 @@
     NTF_EEG / NTF_ECG / NTF_IMPEDANCE / NTF_IMU；其余（NTF_ACC/NTF_GYRO/...）返回
     not supported。NTF_IMU 是聚合开关，控 acc/gyro/euler/quat 四路（无独立 NTF_ACC 等 key）。
   - streams 键采用 DataType 枚举名（NTF_ACC/NTF_GYRO/NTF_EULER_DATA/NTF_QUATERNION/...），
-    与实际起流观测到的 getDataType() 一致；IMU 无独立 NTF_IMU 数据类型，按四路独立投递。
+    与实际起流观测到的 getDataType() 一致；IMU 投递形态由控制器 TRANSLATE_IMU 决定
+    （默认 True 拆分按四路独立投递；False 聚合为单个 NTF_IMU 聚合批）。
   - 滤波：FILTER 聚合返回 4 个 ON（FILTER_50HZ/60HZ/HPF/LPF），单 key getParam 不可读（SDK 已知行为）。
   - 采样率：EEG 与 ECG 预期均为 250/500 两档（EegMaxSampleRate=500）。
     当前固件 V1.0.41 实测仅 250 档生效：setParam("EEG_SAMPLE_RATE","500") 报
@@ -44,7 +45,7 @@ SPEC = {
         "NTF_GYRO":         {"supported": True,  "channels": 3},   # 陀螺仪 3 轴，50Hz
         "NTF_EULER_DATA":   {"supported": True,  "channels": 3},   # 欧拉角 3 轴，50Hz
         "NTF_QUATERNION":   {"supported": True,  "channels": 4},   # 四元数 4 分量，50Hz
-        "NTF_IMU":          {"supported": True,  "channels": 13},  # 聚合声明 13=acc3+gyro3+euler3+quat4；实际按四路独立投递
+        "NTF_IMU":          {"supported": True,  "channels": 13},  # 聚合声明 13=acc3+gyro3+euler3+quat4；拆分模式按四路投递、聚合模式为 NTF_IMU 聚合批
         "NTF_EMG":          {"supported": False, "channels": 0},   # 无肌电
         "NTF_GEST":         {"supported": False, "channels": 0},   # 无手势
         "NTF_BRTH":         {"supported": False, "channels": 0},   # 无呼吸
@@ -54,7 +55,7 @@ SPEC = {
         "NTF_MAG":          {"supported": False, "channels": 0},   # 无磁力计
     },
 
-    # ===== NTF_IMU 聚合流的子通道组成（无独立 NTF_IMU 数据类型，按四路独立投递）=====
+    # ===== NTF_IMU 聚合流的子通道组成（拆分模式按四路独立投递，聚合模式为 NTF_IMU 聚合批）=====
     "imu_sub_channels": {
         "AccChannelCount":   3,   # 加速度 3 轴
         "GyroChannelCount":  3,   # 陀螺仪 3 轴
@@ -87,8 +88,9 @@ SPEC = {
         "IMU_SAMPLE_RATE": {
             "rates": ["50"], "default": "50",
             "stream": "NTF_IMU", "settable": True, "co_stream": None,
-            # 无 NTF_IMU 独立数据类型：IMU 数据按四路 DataType 投递，
-            # 采样率统计需聚合这四路（与 DeviceInfo.ImuChannelCount=13 一致）。
+            # 拆分模式（TRANSLATE_IMU=True，默认）按四路 DataType 投递，
+            # 采样率统计需合并这四路（与 DeviceInfo.ImuChannelCount=13 一致）；
+            # 聚合模式（TRANSLATE_IMU=False）以单个 NTF_IMU(0x13) 聚合批投递。
             "sub_streams": ["NTF_ACC", "NTF_GYRO", "NTF_EULER_DATA", "NTF_QUATERNION"],
         },
         "IMPEDANCE": {

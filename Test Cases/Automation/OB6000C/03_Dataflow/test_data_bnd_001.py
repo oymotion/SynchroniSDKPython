@@ -10,15 +10,16 @@
   设备已 Ready。因此每个边界值都在【独立子进程】中完成"scan->connect->Ready->init"
   的完整流程，主进程收集 returncode / 输出，从而隔离崩溃、保证每次 init 状态干净。
 
-边界值（MAX 假设 int32 上限，README 未文档化 packageSampleCount 上限，实测若有
-文档化上限请调整）：
+边界值（上限来自实测，取自 spec["package_sample_count_max"]）：
   1、2、MAX-1、MAX、0、MAX+1
 
-判定（与 CTRL-BND-001 一致）：
-  - 合法值（1/2/MAX-1/MAX）：不崩溃、不抛异常即通过（返回 True/False 均记录；
-    MAX-1/MAX 若返回 False 可能是超出 SDK 实际上限，标注"需确认"）
+判定：
+  - 合法值（1/2/MAX-1/MAX）：必须返回 True（被接受）；返回 False 或抛异常判 FAIL
   - 非法值（0/MAX+1）：被拒绝（返回 False 或抛异常）即通过；返回 True 判 FAIL
   - 任一边界值导致子进程崩溃（returncode != 0）判 FAIL
+
+  MAX 由设备 spec 提供：实测 4096 接受、4097 拒绝（README 未文档化该上限，
+  1.5.0 实测固化）；spec 未登记该键的型号回退 int32 上限。
 
   前置不满足（设备未扫到/未 Ready 等）会自动重试 3 次（间隔 3s），仍失败则记
   INVALID（不计入 PASS/FAIL，需重跑），避免把环境抖动误判为 SDK 缺陷。
@@ -35,9 +36,19 @@ sys.path.insert(0, AUTOMATION_DIR)
 
 import config
 
-MAX_INT32 = 2147483647  # packageSampleCount 假设上限（int32 max）
-BOUNDARY_VALUES = [1, 2, MAX_INT32 - 1, MAX_INT32, 0, MAX_INT32 + 1]
-LEGAL = {1, 2, MAX_INT32 - 1, MAX_INT32}
+MAX_INT32 = 2147483647  # spec 未登记 package_sample_count_max 时的兜底上限
+
+
+def package_sample_max():
+    """init(packageSampleCount) 的实测上限：优先取 spec，未登记则回退 int32 上限。"""
+    if not TARGET_IDENTITIES:
+        return MAX_INT32
+    try:
+        spec = common.spec_for_identity(TARGET_IDENTITIES[0])
+        return int(spec.get("package_sample_count_max") or MAX_INT32)
+    except Exception:
+        return MAX_INT32
+
 
 # 前置不满足（设备未扫到/未 Ready 等）时的重试配置
 RETRY_MAX = 3                 # 额外重试次数（共最多尝试 1+3 次）
@@ -113,6 +124,7 @@ except Exception:
     pass
 '''
 
+import common
 from common import record, TARGET_IDENTITIES, _find_config
 
 
@@ -133,7 +145,7 @@ def _probe(value):
             identity, mac, str(config.SCAN_TIMEOUT_MS),
             str(config.POWER_REFRESH_INTERVAL_MS)]
     try:
-        r = subprocess.run(args, capture_output=True, text=True, timeout=90)
+        r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, PYTHONIOENCODING="utf-8"), timeout=90)
     except subprocess.TimeoutExpired:
         return -999, '', '子进程超时（scan/connect/init 疑似阻塞）'
     except Exception as e:
@@ -172,8 +184,11 @@ def main():
     print("=" * 60, flush=True)
     print("DATA-BND-001 init(packageSampleCount) 6 点边界", flush=True)
     print("=" * 60, flush=True)
-    print(f"MAX 假设为 int32 上限 = {MAX_INT32}（README 未文档化上限，若实际有请调整）", flush=True)
-    print(f"边界值 = {BOUNDARY_VALUES}", flush=True)
+    max_pkg = package_sample_max()
+    boundary_values = [1, 2, max_pkg - 1, max_pkg, 0, max_pkg + 1]
+    legal = {1, 2, max_pkg - 1, max_pkg}
+    print(f"packageSampleCount 上限 = {max_pkg}（实测，来自 spec；README 未文档化）", flush=True)
+    print(f"边界值 = {boundary_values}", flush=True)
     print(f"目标设备 identity = {config.TARGET_IDENTITY}", flush=True)
 
     print("\n[前置条件]", flush=True)
@@ -186,9 +201,9 @@ def main():
 
     results = []
 
-    for i, value in enumerate(BOUNDARY_VALUES):
-        tag = "合法" if value in LEGAL else "非法"
-        print(f"\n[{i+1}/{len(BOUNDARY_VALUES)}] 测试 packageSampleCount = {value}（{tag}）...", flush=True)
+    for i, value in enumerate(boundary_values):
+        tag = "合法" if value in legal else "非法"
+        print(f"\n[{i+1}/{len(boundary_values)}] 测试 packageSampleCount = {value}（{tag}）...", flush=True)
 
         # 前置不满足时重试（最多额外重试 RETRY_MAX 次，间隔 RETRY_INTERVAL_SEC）
         kind = ret = None
@@ -222,22 +237,21 @@ def main():
                    "输出含 RET= 或 RAISED=", detail)
         elif kind == 'raised':
             print(f"[{tag}] init({value}) -> 抛异常 {ret}", flush=True)
-            if value in LEGAL:
-                record(results, f"init({value}) 合法值不抛异常", False,
-                       "合法值不抛异常", f"抛异常 {ret}")
+            if value in legal:
+                record(results, f"init({value}) 合法值被接受", False,
+                       "合法值返回 True", f"抛异常 {ret}")
             else:
                 record(results, f"init({value}) 非法值被拒绝", True,
                        "非法值被拒绝（返回 False 或抛异常）", f"抛异常 {ret}")
         else:  # return True/False
             print(f"[{tag}] init({value}) -> 返回 {ret}", flush=True)
-            if value in LEGAL:
+            if value in legal:
                 if ret is True:
-                    record(results, f"init({value}) 合法值不抛异常", True,
-                           "合法值不抛异常", f"返回 {ret}")
+                    record(results, f"init({value}) 合法值被接受", True,
+                           "合法值返回 True", f"返回 {ret}")
                 else:
-                    note = "返回 False（可能超出 SDK 实际上限，需确认，不判 FAIL）"
-                    record(results, f"init({value}) 合法值不抛异常", True,
-                           "合法值不抛异常", f"返回 {ret}，{note}")
+                    record(results, f"init({value}) 合法值被接受", False,
+                           "合法值返回 True", f"返回 {ret}（合法值被拒绝）")
             else:
                 if ret is True:
                     record(results, f"init({value}) 非法值被拒绝", False,
@@ -247,7 +261,7 @@ def main():
                            "非法值被拒绝（返回 False 或抛异常）", f"返回 {ret}")
 
         # 子进程间留间隙，确保上一轮 disconnect 完成、BLE 后端释放
-        if i < len(BOUNDARY_VALUES) - 1:
+        if i < len(boundary_values) - 1:
             time.sleep(2)
 
     # ---- 汇总 ----

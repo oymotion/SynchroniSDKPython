@@ -49,7 +49,7 @@ def _probe(value):
     """在子进程调用 startScan(value)，返回 (returncode, stdout, stderr)。"""
     try:
         r = subprocess.run([sys.executable, '-c', PROBE, str(value)],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, PYTHONIOENCODING="utf-8"), timeout=30)
     except subprocess.TimeoutExpired:
         return -999, '', '子进程超时（startScan 疑似阻塞）'
     except Exception as e:

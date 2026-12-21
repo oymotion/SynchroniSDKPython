@@ -106,6 +106,37 @@ def env_list(name, default):
     return [s.strip() for s in text.split(",") if s.strip()]
 
 
+def set_imu_translate_mode(ctrl, aggregate=False):
+    """显式设置控制器级 TRANSLATE_IMU 参数（IMU 投递形态）。
+
+    aggregate=False -> 拆分（ACC/GYRO/EULER/QUAT 子流，值 "True"，SDK 1.5.0 实测默认）
+    aggregate=True  -> 聚合（单个 NTF_IMU 聚合批，值 "False"）
+
+    返回 (status, detail)：
+      status="ok"        设置返回 OK 且 getParam 回读与设置值一致；
+      status="rejected"  setParam/getParam 抛异常或返回 Error/< 开头（设备/SDK 不支持）；
+      status="mismatch"  接受了但返回非 OK，或回读不一致。
+    detail 为实际返回/回读的说明，便于用例打印与记录原因。
+    """
+    value = "False" if aggregate else "True"
+    try:
+        ret = ctrl.setParam("TRANSLATE_IMU", value)
+    except Exception as e:
+        return "rejected", f"setParam 抛异常 {type(e).__name__}: {e}"
+    ret_s = str(ret)
+    if ret_s.startswith("Error") or ret_s.startswith("<"):
+        return "rejected", f"setParam 返回 {ret!r}"
+    if ret_s != "OK":
+        return "mismatch", f"setParam 返回 {ret!r}"
+    try:
+        rb = ctrl.getParam("TRANSLATE_IMU")
+    except Exception as e:
+        return "mismatch", f"getParam 抛异常 {type(e).__name__}: {e}"
+    if str(rb) != value:
+        return "mismatch", f"setParam 返回 'OK' 但 getParam 回读 {rb!r}"
+    return "ok", f"setParam({value!r}) -> OK，getParam -> {rb!r}"
+
+
 def record(results, name, ok, expect, actual):
     """Record a test result.
     

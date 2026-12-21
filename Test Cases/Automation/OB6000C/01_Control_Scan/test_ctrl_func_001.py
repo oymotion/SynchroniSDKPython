@@ -87,7 +87,7 @@ def _run(probe, label):
     print(f"[执行] {label}（子进程隔离，防 native crash 波及主进程）...", flush=True)
     try:
         r = subprocess.run([sys.executable, '-c', probe],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, PYTHONIOENCODING="utf-8"), timeout=120)
         return r.returncode, (r.stdout or ''), (r.stderr or '')
     except subprocess.TimeoutExpired:
         print(f"[执行] {label} 子进程超时（疑似死锁）", flush=True)

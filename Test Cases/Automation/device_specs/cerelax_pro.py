@@ -32,6 +32,10 @@ SPEC = {
     "type": "脑电头环（2 通道 EEG + 2 通道 PPG + 6 轴 IMU 聚合 + 电极接触检测）",
     "name_prefix": "Cerelax",
 
+    # ===== init(packageSampleCount) 实测上限（README 未文档化，按实测固化）=====
+    # 1.5.0 实测：4096 接受、4097 拒绝、0 非法。
+    "package_sample_count_max": 4096,
+
     # ===== 数据流能力（对应 DeviceInfo 的 ChannelCount 期望）=====
     # supported=True 表示该数据流应存在并产出数据；channels 为期望通道数。
     # supported=False 表示该数据流不应存在（DeviceInfo 对应 ChannelCount==0，
@@ -48,7 +52,7 @@ SPEC = {
         "NTF_IMU":          {"supported": True,  "channels": 6},   # ImuChannelCount=6（acc3+gyro3 聚合）
         "NTF_MAG_ANGLE":    {"supported": False, "channels": 0},   # MagAngleChannelCount=0（无磁力计）
         "NTF_IMPEDANCE":    {"supported": True,  "channels": 2},   # ImpeChannelCount=2（电极接触检测，固定 1Hz，见 sample_rates.IMPEDANCE）
-        "NTF_EEG":          {"supported": True,  "channels": 2},   # EegChannelCount=2（核心）
+        "NTF_EEG":          {"supported": True,  "channels": 2, "package_samples": 20},   # EegChannelCount=2（核心）；实测每批 20 样本
         "NTF_ECG":          {"supported": False, "channels": 0},   # EcgChannelCount=0
         "NTF_BRTH":         {"supported": False, "channels": 0},   # BrthChannelCount=0
         "NTF_PPG":          {"supported": True,  "channels": 2},   # PpgChannelCount=2
@@ -82,8 +86,9 @@ SPEC = {
         "IMU_SAMPLE_RATE": {
             "rates": ["50", "100", "200"], "default": "200",
             "stream": "NTF_IMU", "settable": True, "co_stream": "NTF_EEG",
-            # Cerelax Pro 无 NTF_IMU 独立数据类型：IMU 6 轴数据按 acc/gyro 两路 DataType 投递，
-            # 采样率统计需聚合这两路（与 DeviceInfo.ImuChannelCount=6 一致）。
+            # 拆分模式（TRANSLATE_IMU=True，默认）IMU 6 轴数据按 acc/gyro 两路 DataType 投递，
+            # 采样率统计需合并这两路（与 DeviceInfo.ImuChannelCount=6 一致）；
+            # 聚合模式（TRANSLATE_IMU=False）以单个 NTF_IMU(0x13) 6 通道聚合批投递。
             "sub_streams": ["NTF_ACC", "NTF_GYRO"],
         },
         "PPG_SAMPLE_RATE": {

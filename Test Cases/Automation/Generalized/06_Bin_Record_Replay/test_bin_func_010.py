@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""BIN-FUNC-010：multiReplayBinFile 多文件同步回放。
+"""BIN-FUNC-010：multiReplayBinFile 多文件同步回放（≥2 台）。
 
 对应用例：06_Bin录制回放解析.md -> BIN-FUNC-010
 可自动化：auto（设备上电、在范围内为运行前置；测试中无需人工动作）
 
 流程：
-  1) 扫描匹配 config.TARGET_IDENTITIES 的 ≥2 台目标设备，逐台连接起流采集录制 bin
+  1) 扫描匹配 config.TARGET_IDENTITIES 的 ≥2 台目标设备，并行连接起流、同时采集录制 bin
   2) 对每段 bin 调 getBinFileInfo 校验有效（非 None、有 device_mac），去重 MAC
   3) 对每个有效成员 requireSensor(BLEDevice(name, mac, 0)) 创建虚拟 profile，
      注册 onDataCallback 计数（按 MAC 路由）
@@ -20,6 +20,8 @@
   返回列表与 file_paths 对齐，对应成员失败（文件不存在/无配置/MAC 重复/正在传输）为 None。
   本脚本按 config.TARGET_IDENTITIES 连接 ≥2 台目标设备，每台各录制一段 bin（不同 MAC），
   满足 multiReplayBinFile "≥2 个不同 device_mac" 的要求。
+  组回放保留采集时相对偏移，故各设备必须"同时"起流录制；串行录制会让后录设备整体
+  偏移采集中间的时间差，回放等待窗口内可能拿不到该成员数据。
 
 前置条件：
   - 主机(电脑)：蓝牙已开启
@@ -45,7 +47,7 @@ from common import record, scan_and_match_all
 from multi_common import check_device_count
 
 MIN_MEMBERS = 2
-COLLECT_SECONDS = 5  # 每台设备逐台串行录制时长（秒），足够 count > 0 即可
+COLLECT_SECONDS = 5  # 多台设备同时采集时长（秒），足够 count > 0 即可
 
 
 class MemberCounter:
@@ -89,58 +91,73 @@ def _get_ble_path(sensor):
         return f"抛异常 {type(e).__name__}: {e}"
 
 
-def _record_segments(ctrl, matched, collect_seconds, results):
-    """逐台连接录制 bin（串行），返回有效 bin 路径列表（每台设备各录一段，时间错开避免同名）。"""
-    valid = []
-    for identity, device in matched:
-        name = getattr(device, 'Name', '?')
-        addr = getattr(device, 'Address', '?')
-        print(f"\n[录制] {name} ({identity}) {addr} ...", flush=True)
+def _prepare_streamer(ctrl, identity, device, results):
+    """连接 + init + 开启 bin 录制，返回可用 sensor（失败返回 None）。"""
+    name = getattr(device, 'Name', '?')
+    addr = getattr(device, 'Address', '?')
+    print(f"\n[准备] {name} ({identity}) {addr} ...", flush=True)
 
-        sensor = ctrl.requireSensor(device)
-        if sensor is None:
-            record(results, f"requireSensor({identity}) 返回 SensorProfile", False,
-                   "返回 SensorProfile", "返回 None")
-            continue
-        sensor.onErrorCallback = _on_error
+    sensor = ctrl.requireSensor(device)
+    if sensor is None:
+        record(results, f"requireSensor({identity}) 返回 SensorProfile", False,
+               "返回 SensorProfile", "返回 None")
+        return None
+    sensor.onErrorCallback = _on_error
 
+    try:
+        ok = sensor.connect()
+    except Exception:
+        ok = None
+    if ok is not True:
+        record(results, f"connect({identity}) 返回 True", False,
+               "connect() 返回 True", f"connect() -> {ok}")
+        return None
+
+    t0 = time.time()
+    while time.time() - t0 < 15 and sensor.deviceState != DeviceStateEx.Ready:
+        time.sleep(0.2)
+    if sensor.deviceState != DeviceStateEx.Ready:
+        record(results, f"到达 Ready({identity})", False, "deviceState==Ready", f"state={sensor.deviceState}")
         try:
-            ok = sensor.connect()
-        except Exception:
-            ok = None
-        if ok is not True:
-            record(results, f"connect({identity}) 返回 True", False,
-                   "connect() 返回 True", f"connect() -> {ok}")
-            continue
-
-        t0 = time.time()
-        while time.time() - t0 < 15 and sensor.deviceState != DeviceStateEx.Ready:
-            time.sleep(0.2)
-        if sensor.deviceState != DeviceStateEx.Ready:
-            record(results, f"到达 Ready({identity})", False, "deviceState==Ready", f"state={sensor.deviceState}")
-            try:
-                sensor.disconnect()
-            except Exception:
-                pass
-            continue
-
-        try:
-            iret = sensor.init(config.PACKAGE_SAMPLE_COUNT, config.POWER_REFRESH_INTERVAL_MS)
-        except Exception:
-            iret = None
-        if iret is not True:
-            record(results, f"init({identity}) 返回 True", False, "init() 返回 True", f"init() -> {iret}")
-            try:
-                sensor.disconnect()
-            except Exception:
-                pass
-            continue
-
-        try:
-            sensor.setParam("DEBUG_BLE_DATA_PATH", "True")
+            sensor.disconnect()
         except Exception:
             pass
+        return None
 
+    try:
+        iret = sensor.init(config.PACKAGE_SAMPLE_COUNT, config.POWER_REFRESH_INTERVAL_MS)
+    except Exception:
+        iret = None
+    if iret is not True:
+        record(results, f"init({identity}) 返回 True", False, "init() 返回 True", f"init() -> {iret}")
+        try:
+            sensor.disconnect()
+        except Exception:
+            pass
+        return None
+
+    try:
+        sensor.setParam("DEBUG_BLE_DATA_PATH", "True")
+    except Exception:
+        pass
+    return sensor
+
+
+def _record_segments(ctrl, matched, collect_seconds, results):
+    """并行录制 bin，返回有效 bin 路径列表。
+
+    先全部连接 + init，再同时起流采集，使各 bin 首条数据时间对齐；
+    否则组回放保留采集时偏移，后录设备在等待窗口内可能拿不到数据。
+    """
+    prepared = []
+    for identity, device in matched:
+        sensor = _prepare_streamer(ctrl, identity, device, results)
+        if sensor is not None:
+            prepared.append((identity, device, sensor))
+
+    # 同时起流，各设备录制起点对齐
+    streaming = []
+    for identity, device, sensor in prepared:
         try:
             sret = sensor.startDataNotification()
         except Exception:
@@ -152,10 +169,17 @@ def _record_segments(ctrl, matched, collect_seconds, results):
             except Exception:
                 pass
             continue
+        streaming.append((identity, device, sensor))
+        print(f"[起流] {identity} {getattr(device, 'Name', '?')} 开始采集", flush=True)
 
-        print(f"[采集] {identity} 等待 {collect_seconds}s ...", flush=True)
-        time.sleep(collect_seconds)
+    if not streaming:
+        return []
 
+    print(f"\n[采集] {len(streaming)} 台设备同时采集 {collect_seconds}s ...", flush=True)
+    time.sleep(collect_seconds)
+
+    valid = []
+    for identity, device, sensor in streaming:
         try:
             sensor.stopDataNotification()
         except Exception:
@@ -229,7 +253,7 @@ def main():
         ctrl.terminate()
         return
 
-    # ---- 逐台连接录制 bin（串行，避免同名 bin 冲突） ----
+    # ---- 并行连接起流、同时录制 bin（保证组内时间对齐） ----
     raw_paths = _record_segments(ctrl, matched, COLLECT_SECONDS, results)
 
     print(f"\n[输入] 自动录制得到 {len(raw_paths)} 个 bin 路径:", flush=True)

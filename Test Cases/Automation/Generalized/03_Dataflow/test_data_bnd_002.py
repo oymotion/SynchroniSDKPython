@@ -15,16 +15,18 @@
   0、1、MAX-1、MAX、-1、MAX+1
 
 判定（与 DATA-BND-001 一致，但注意合法下限不同）：
-  - 合法值（0/1/MAX-1/MAX）：不崩溃、不抛异常即通过（返回 True/False 均记录；
-    MAX-1/MAX 若返回 False 可能是超出 SDK 实际上限，标注"需确认"）
+  - 合法值（0/1/MAX-1/MAX）：必须返回 True（被接受）；返回 False 或抛异常判 FAIL
   - 非法值（-1/MAX+1）：被拒绝（返回 False 或抛异常）即通过；返回 True 判 FAIL
   - 任一边界值导致子进程崩溃（returncode != 0）判 FAIL
+
+  MAX 取 int32 上限：实测 init(0, 2147483647) 返回 True，MAX+1 返回 False，
+  即该参数上限确为 int32 上限（与 packageSampleCount 实测 4096 不同）。
 
   注：powerRefreshInterval 合法范围 ≥0，故 0 是合法值；而 packageSampleCount
   合法范围 ≥1，故 DATA-BND-001 中 0 是非法值。两者下限不同。
 
-  前置不满足（设备未扫到/未 Ready 等）会自动重试 3 次（间隔 3s），仍失败则记
-  INVALID（不计入 PASS/FAIL，需重跑），避免把环境抖动误判为 SDK 缺陷。
+  前置不满足（设备未扫到/未 Ready 等）会自动重试 4 次（间隔 5s），仍失败则记
+  SKIP（不计入 PASS/FAIL，需重跑），避免把环境抖动误判为 SDK 缺陷。
 """
 
 import os
@@ -43,9 +45,13 @@ BOUNDARY_VALUES = [0, 1, MAX_INT32 - 1, MAX_INT32, -1, MAX_INT32 + 1]
 LEGAL = {0, 1, MAX_INT32 - 1, MAX_INT32}
 
 # 前置不满足（设备未扫到/未 Ready 等）时的重试配置
-RETRY_MAX = 3                 # 额外重试次数（共最多尝试 1+3 次）
-RETRY_INTERVAL_SEC = 3        # 重试间隔（秒）
+RETRY_MAX = 4                 # 额外重试次数（共最多尝试 1+4 次）
+RETRY_INTERVAL_SEC = 5        # 重试间隔（秒），给设备 disconnect 后重新广播留时间
 PRE_KINDS = {'notarget', 'noprofile', 'notready', 'scanraised', 'connectraised'}
+
+# 子进程扫描窗口：上一个子进程 disconnect 后设备重新广播有延迟，
+# 沿用 config.SCAN_TIMEOUT_MS(5s) 会偶发 notarget，这里放宽到不少于 8s
+PROBE_SCAN_MS = max(int(config.SCAN_TIMEOUT_MS), 8000)
 
 # 子进程探针：完整走 scan->match->connect->Ready->init(package, val) 并打印结果
 PROBE = r'''
@@ -82,7 +88,8 @@ for d in (devices or []):
         target = d
         break
 if target is None:
-    print("NOTARGET", flush=True)
+    names = [str(getattr(d, "Name", "")) for d in (devices or [])][:10]
+    print("NOTARGET 扫描到 " + str(len(devices or [])) + " 台 " + repr(names), flush=True)
     sys.exit(0)
 
 sensor = ctrl.requireSensor(target)
@@ -134,9 +141,13 @@ def _probe(value):
     identity, mac = _target_params()
     args = [sys.executable, '-c', PROBE, str(value),
             str(config.PACKAGE_SAMPLE_COUNT),
-            identity, mac, str(config.SCAN_TIMEOUT_MS)]
+            identity, mac, str(PROBE_SCAN_MS)]
+    # 子进程输出含中文，父进程若按系统 locale(GBK) 解码会抛 UnicodeDecodeError
+    # 导致读取线程崩溃、输出丢失，这里显式统一成 utf-8
+    env = dict(os.environ, PYTHONIOENCODING='utf-8')
     try:
-        r = subprocess.run(args, capture_output=True, text=True, timeout=90)
+        r = subprocess.run(args, capture_output=True, text=True, timeout=90,
+                           encoding='utf-8', errors='replace', env=env)
     except subprocess.TimeoutExpired:
         return -999, '', '子进程超时（scan/connect/init 疑似阻塞）'
     except Exception as e:
@@ -158,7 +169,8 @@ def _parse(out):
         if line.startswith('RAISED='):
             return ('raised', line[len('RAISED='):])
         if line.startswith('NOTARGET'):
-            return ('notarget', None)
+            extra = line[len('NOTARGET'):].strip()
+            return ('notarget', extra or None)
         if line.startswith('NOPROFILE'):
             return ('noprofile', None)
         if line.startswith('NOTREADY'):
@@ -216,7 +228,7 @@ def main():
         elif kind in PRE_KINDS:
             detail = f"前置不满足：{kind}" + (f" {ret}" if ret else "") + f"（重试 {RETRY_MAX} 次仍失败）"
             print(f"[{tag}] init({value}) -> {detail}", flush=True)
-            record(results, f"init({value}) 前置条件满足", None,
+            record(results, f"init({value}) 前置条件", None,
                    "scan 匹配到目标且 connect 到 Ready", detail)
         elif kind == 'unknown':
             detail = f"输出无法解析 out={out!r} err={err[:200]!r}"
@@ -226,8 +238,8 @@ def main():
         elif kind == 'raised':
             print(f"[{tag}] init({value}) -> 抛异常 {ret}", flush=True)
             if value in LEGAL:
-                record(results, f"init({value}) 合法值不抛异常", False,
-                       "合法值不抛异常", f"抛异常 {ret}")
+                record(results, f"init({value}) 合法值被接受", False,
+                       "合法值返回 True", f"抛异常 {ret}")
             else:
                 record(results, f"init({value}) 非法值被拒绝", True,
                        "非法值被拒绝（返回 False 或抛异常）", f"抛异常 {ret}")
@@ -235,12 +247,11 @@ def main():
             print(f"[{tag}] init({value}) -> 返回 {ret}", flush=True)
             if value in LEGAL:
                 if ret is True:
-                    record(results, f"init({value}) 合法值不抛异常", True,
-                           "合法值不抛异常", f"返回 {ret}")
+                    record(results, f"init({value}) 合法值被接受", True,
+                           "合法值返回 True", f"返回 {ret}")
                 else:
-                    note = "返回 False（可能超出 SDK 实际上限，需确认，不判 FAIL）"
-                    record(results, f"init({value}) 合法值不抛异常", True,
-                           "合法值不抛异常", f"返回 {ret}，{note}")
+                    record(results, f"init({value}) 合法值被接受", False,
+                           "合法值返回 True", f"返回 {ret}（合法值被拒绝）")
             else:
                 if ret is True:
                     record(results, f"init({value}) 非法值被拒绝", False,
@@ -251,30 +262,39 @@ def main():
 
         # 子进程间留间隙，确保上一轮 disconnect 完成、BLE 后端释放
         if i < len(BOUNDARY_VALUES) - 1:
-            time.sleep(2)
+            time.sleep(3)
 
     # ---- 汇总 ----
     print("\n" + "=" * 60, flush=True)
     print("测试结果汇总", flush=True)
     print("=" * 60, flush=True)
-    all_pass = True
-    invalid_count = 0
+    fail_count = 0
+    n_pass = 0
+    skip_count = 0
     for name, status, expect, actual in results:
         if status == "PASS":
+            n_pass += 1
             print(f"  [PASS] {name}（实际: {actual}）", flush=True)
-        elif status == "INVALID":
-            invalid_count += 1
-            print(f"  [INVALID] {name}（{actual}）", flush=True)
+        elif status == "SKIP":
+            skip_count += 1
+            print(f"  [SKIP] {name}（{actual}）", flush=True)
         else:
+            fail_count += 1
             print(f"  [FAIL] {name}", flush=True)
             print(f"         期待: {expect}", flush=True)
             print(f"         实际: {actual}", flush=True)
-            all_pass = False
 
-    if invalid_count:
-        print(f"\n注意：{invalid_count} 项因前置条件不满足被标记 INVALID（未计入 PASS/FAIL，需重跑）。", flush=True)
+    if skip_count:
+        print(f"\n注意：{skip_count} 项因前置条件不满足（设备未扫到/未 Ready）被标记 SKIP，"
+              f"未计入 PASS/FAIL，需在设备就绪后重跑。", flush=True)
 
-    print("\n结论: " + ("PASS" if all_pass else "FAIL"), flush=True)
+    if fail_count:
+        verdict = "FAIL"
+    elif n_pass == 0:
+        verdict = "SKIP"
+    else:
+        verdict = "PASS"
+    print("\n结论: " + verdict, flush=True)
 
 
 if __name__ == "__main__":

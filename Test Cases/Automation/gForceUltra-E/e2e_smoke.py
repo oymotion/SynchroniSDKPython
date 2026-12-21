@@ -399,7 +399,7 @@ def main():
                 os.path.join(AUTOMATION_DIR, "..", "..", "examples", "console.py"))
             proc = subprocess.run(
                 [sys.executable, console_path, "--replay", bin_path],
-                capture_output=True, text=True, timeout=180)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, PYTHONIOENCODING="utf-8"), timeout=180)
             stdout = proc.stdout or ""
             m = re.search(r"received\s+(\d+)\s+data batches", stdout)
             rb = int(m.group(1)) if m else 0

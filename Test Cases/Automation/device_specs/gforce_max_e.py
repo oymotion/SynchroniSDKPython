@@ -37,6 +37,10 @@ SPEC = {
     "type": "EMG 腕带（8 通道肌电 + 手势识别 + 13 通道 IMU[acc3+gyro3+euler3+quat4] + 8 通道电极接触检测）",
     "name_prefix": "gForceMax-E",
 
+    # ===== init(packageSampleCount) 实测上限（README 未文档化，按实测固化）=====
+    # 1.5.0 实测 gForceMax-E(9A9B)：4096 接受；4097/8192/65536/1048576/2147483646 拒绝。
+    "package_sample_count_max": 4096,
+
     # ===== 数据流能力（对应 DeviceInfo 的 ChannelCount 期望）=====
     # supported=True 表示该数据流应存在并产出数据；channels 为期望通道数。
     # supported=False 表示该数据流不应存在（DeviceInfo 对应 ChannelCount==0，
@@ -44,7 +48,7 @@ SPEC = {
     # 注意：gForceMax-E 的 NTF_GFORCE_* 无独立开关（getParam 返回 Error），
     #   acc/gyro/euler/quat 能力见 imu_sub_channels，统一由 NTF_IMU 控制。
     "streams": {
-        "NTF_EMG":          {"supported": True,  "channels": 8},   # 8 通道干电极肌电
+        "NTF_EMG":          {"supported": True,  "channels": 8, "package_samples": 20},   # 8 通道干电极肌电；实测每批 20 样本
         "NTF_GEST":         {"supported": True,  "channels": 1},   # 手势 ID（单值流，固定 15.625Hz，见 docstring）
         "NTF_GFORCE_ACC":   {"supported": False, "channels": 0},   # 无独立开关（acc 打包进 NTF_IMU）
         "NTF_GFORCE_GYRO":  {"supported": False, "channels": 0},   # 无独立开关（gyro 打包进 NTF_IMU）
@@ -91,8 +95,9 @@ SPEC = {
         "IMU_SAMPLE_RATE": {
             "rates": ["50", "100", "200"], "default": "50",   # 默认待确认（probe 观察到当前 getParam=200，可能非上电默认）
             "stream": "NTF_IMU", "settable": True, "co_stream": None,
-            # 固件无 NTF_IMU 独立数据类型：IMU 数据按 acc/gyro/euler/quat 四路 DataType 投递，
-            # 采样率统计需聚合这四路（与 DeviceInfo.ImuChannelCount=13 一致）。
+            # 拆分模式（TRANSLATE_IMU=True，默认）按 acc/gyro/euler/quat 四路 DataType 投递，
+            # 采样率统计需合并这四路（与 DeviceInfo.ImuChannelCount=13 一致）；
+            # 聚合模式（TRANSLATE_IMU=False）以单个 NTF_IMU(0x13) 聚合批投递。
             "sub_streams": ["NTF_ACC", "NTF_GYRO", "NTF_EULER_DATA", "NTF_QUATERNION"],
         },
         "IMPEDANCE": {

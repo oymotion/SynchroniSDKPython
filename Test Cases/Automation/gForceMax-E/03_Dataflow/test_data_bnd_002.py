@@ -15,10 +15,12 @@
   0、1、MAX-1、MAX、-1、MAX+1
 
 判定（与 DATA-BND-001 一致，但注意合法下限不同）：
-  - 合法值（0/1/MAX-1/MAX）：不崩溃、不抛异常即通过（返回 True/False 均记录；
-    MAX-1/MAX 若返回 False 可能是超出 SDK 实际上限，标注"需确认"）
+  - 合法值（0/1/MAX-1/MAX）：必须返回 True（被接受）；返回 False 或抛异常判 FAIL
   - 非法值（-1/MAX+1）：被拒绝（返回 False 或抛异常）即通过；返回 True 判 FAIL
   - 任一边界值导致子进程崩溃（returncode != 0）判 FAIL
+
+  MAX 取 int32 上限：实测 init(0, 2147483647) 返回 True，MAX+1 返回 False，
+  即该参数上限确为 int32 上限（与 packageSampleCount 实测 4096 不同）。
 
   注：powerRefreshInterval 合法范围 ≥0，故 0 是合法值；而 packageSampleCount
   合法范围 ≥1，故 DATA-BND-001 中 0 是非法值。两者下限不同。
@@ -136,7 +138,7 @@ def _probe(value):
             str(config.PACKAGE_SAMPLE_COUNT),
             identity, mac, str(config.SCAN_TIMEOUT_MS)]
     try:
-        r = subprocess.run(args, capture_output=True, text=True, timeout=90)
+        r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, PYTHONIOENCODING="utf-8"), timeout=90)
     except subprocess.TimeoutExpired:
         return -999, '', '子进程超时（scan/connect/init 疑似阻塞）'
     except Exception as e:
@@ -226,8 +228,8 @@ def main():
         elif kind == 'raised':
             print(f"[{tag}] init({value}) -> 抛异常 {ret}", flush=True)
             if value in LEGAL:
-                record(results, f"init({value}) 合法值不抛异常", False,
-                       "合法值不抛异常", f"抛异常 {ret}")
+                record(results, f"init({value}) 合法值被接受", False,
+                       "合法值返回 True", f"抛异常 {ret}")
             else:
                 record(results, f"init({value}) 非法值被拒绝", True,
                        "非法值被拒绝（返回 False 或抛异常）", f"抛异常 {ret}")
@@ -235,12 +237,11 @@ def main():
             print(f"[{tag}] init({value}) -> 返回 {ret}", flush=True)
             if value in LEGAL:
                 if ret is True:
-                    record(results, f"init({value}) 合法值不抛异常", True,
-                           "合法值不抛异常", f"返回 {ret}")
+                    record(results, f"init({value}) 合法值被接受", True,
+                           "合法值返回 True", f"返回 {ret}")
                 else:
-                    note = "返回 False（可能超出 SDK 实际上限，需确认，不判 FAIL）"
-                    record(results, f"init({value}) 合法值不抛异常", True,
-                           "合法值不抛异常", f"返回 {ret}，{note}")
+                    record(results, f"init({value}) 合法值被接受", False,
+                           "合法值返回 True", f"返回 {ret}（合法值被拒绝）")
             else:
                 if ret is True:
                     record(results, f"init({value}) 非法值被拒绝", False,

@@ -46,12 +46,18 @@ Automation/
 │   ├── 07_Battery_Log/                # 电量日志调试
 │   ├── 09_Async_Interface/            # 异步接口
 │   ├── 10_Base_Interface_and_Boundary/# 底层接口与边界补充
-│   ├── 11_Angle/ 12_Magnetometer/     # 角度 / 磁力计（新增专项章节）
+│   ├── 11_Angle/                      # 角度（ANGLE-*，仅 spec 支持时显示）
+│   ├── 12_Magnetometer/               # 磁力计（MAG-*，仅 spec 支持时显示）
 │   ├── e2e_smoke.py                   # 冒烟
 │   ├── longevity.py                   # 长稳
+│   ├── longevity_ppg.py               # PPG 长稳
+│   ├── battery_poll.py                # 电量轮询压测
+│   ├── power_scenario.py              # 数据流 + 电量场景
+│   ├── ppg_battery_run.py             # PPG 耗电长跑
 │   ├── stress_connect_stream.py       # 连接/起流压力
 │   └── test_measure_sample_rate.py    # 采样率实测
 │
+├── Dashboard/               # 本地 Web 测试台（选用例/运行/日志/报告/失败证据包，见 Dashboard/README.md）
 ├── Cerelax Pro/             # 设备专项脚本（e2e/longevity/stress/采样率/record_bin/triage）
 └── Bug Verification/        # bug 复现验证脚本（如 test_4662 阻抗假 0）
 ```
@@ -188,14 +194,15 @@ MODEL_SPEC = {
 |---|---|---|---|
 | 01_Control_Scan | 01 控制器与扫描 | ctrl | CTRL-FUNC / CTRL-BND / CTRL-ROB |
 | 02_Connection_State | 02 连接与状态机 | dev | DEV-SM |
-| 03_Dataflow | 03 数据流 | data | DATA-FUNC / DATA-BND / DATA-PERF |
+| 03_Dataflow | 03 数据流 | data | DATA-FUNC / DATA-BND / DATA-PERF / DATA-ROB |
 | 04_Parameters | 04 参数 | param | PARAM-FUNC / PARAM-BND / PARAM-ROB |
-| 05_MultiDevice | 05 多设备同步 | multi | MULTI-FUNC |
+| 05_MultiDevice | 05 多设备同步 | multi | MULTI-FUNC / MULTI-BND / MULTI-ROB |
 | 06_Bin_Record_Replay | 06 bin 录制回放解析 | bin | BIN-FUNC / BIN-BND / BIN-ROB |
-| 07_Battery_Log | 07 电量日志调试 | batt / log | BATT-FUNC / LOG-FUNC |
+| 07_Battery_Log | 07 电量日志调试 | batt / log | BATT-FUNC / LOG-FUNC / LOG-BND / LOG-ROB |
 | 09_Async_Interface | 09 异步接口 | async | ASYNC-FUNC |
 | 10_Base_Interface_and_Boundary | 10 底层接口与边界 | misc | MISC-FUNC / MISC-BND |
-| 11_Angle / 12_Magnetometer | 角度 / 磁力计（新增） | angle / mag | — |
+| 11_Angle | 11 角度 | angle | ANGLE-FUNC / ANGLE-BND |
+| 12_Magnetometer | 12 磁力计 | mag | MAG-FUNC / MAG-BND |
 
 ### 6.2 用例脚本骨架（以 `test_ctrl_func_001.py` 为例）
 
@@ -252,7 +259,10 @@ if __name__ == "__main__":
 | `replay_worker.py` | bin 回放子进程 | `--mode summary`（统计） / `--mode control`（暂停恢复） |
 | `smoke_test.py` | 冒烟 | |
 | `Generalized/e2e_smoke.py` | 端到端冒烟 | |
-| `Generalized/longevity.py` | 长稳 | 长时间起流观测 |
+| `Generalized/longevity.py` / `longevity_ppg.py` | 长稳 | 长时间起流观测（PPG 版按 PPG 采样率跑） |
+| `Generalized/battery_poll.py` | 电量轮询压测 | 周期性查询电量并记录掉电曲线 |
+| `Generalized/power_scenario.py` | 数据流 + 电量场景 | 按 `CASES` 选择测试点（起流/停止/重连对掉电影响） |
+| `Generalized/ppg_battery_run.py` | PPG 耗电长跑 | 固定 PPG 采样率下的耗电观测 |
 | `Generalized/stress_connect_stream.py` | 连接/起流压力 | |
 | `Generalized/test_measure_sample_rate.py` | 采样率实测 | 遍历 spec 的 `sample_rates` |
 
@@ -318,6 +328,7 @@ python -c "import common; print(common.load_spec('gForceOct+')['model'])"
 - **`setParam`/`getParam` 的流开关 key ≠ DataType 枚举名**：权威 key 取自 `getParam("NTF")` 返回。角度流开关是 `NTF_ANGLE` 而非 `NTF_ANGLE_DATA`；磁力计无独立开关、随 `NTF_IMU` 聚合起停。写脚本时把 `STREAM_KEY`（getDataType 匹配/spec 流键）与 `SET_KEY`（setParam key）分开定义。
 - **通道编号 0 起**：`getChannelCount()` 返回 N 时有效索引 `0..N-1`。
 - **多流通道隔离**：各流 `channelIndex` 独立编号，统计前先按 `getDataType()` 分桶；EMG ch0 / EEG ch0 / IMU ch0 是不同物理通道。
+- **`NTF_IMU` 的投递形态由控制器 `TRANSLATE_IMU` 决定**：`"True"`（SDK 1.5.0 实测默认，拆分）按 ACC/GYRO/EULER/QUAT 子流投递；`"False"`（聚合）以单个 `NTF_IMU`(0x13) 聚合批投递，通道数取 spec `imu_sub_channels` 之和。控制器级 `SensorControllerInstance.setParam/getParam("TRANSLATE_IMU", ...)` 在连接/init 后生效；统计前先确认当前模式。拆分布局由 `DATA-FUNC-010`、聚合布局由 `DATA-FUNC-016`、开关本身由 `PARAM-FUNC-015` 覆盖。
 - **阻抗只在 `NTF_IMPEDANCE`/`NTF_IMPEDANCE_EXT` 流有值**，其它流的 `Sample.impedance` 恒为 0.0。
 - **采样率/样本统计务必按 `getDataType()` 分桶**，别把所有流加一起（EEG+IMU 会虚高）。
 - **`replayBinFile` 不能复用已连接/已起流的 profile**，必须 fresh controller + fresh profile（`replay_worker.py`）。

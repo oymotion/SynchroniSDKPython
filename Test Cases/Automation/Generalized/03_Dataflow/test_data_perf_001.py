@@ -11,14 +11,19 @@
   4) 对每一路流：实际采样率与各自标称比较，偏差 ≤ 容差（默认 ±0.5%，粗判）
 
 说明：
-  实测采样率用"固定窗口计时"计算：从首批数据到达起，精确采集 PERF_COLLECT_SECONDS
-  秒，用固定墙钟时长做分母（而非首末批到达时间），彻底排除起流前延迟和停流空转：
-      实测采样率 = 该流去重后唯一样本数（sampleIndex 首末 span）/ PERF_COLLECT_SECONDS
-  不同 DataType 采样率不同，且各流 sampleIndex 各自独立从 0 递增，故必须按
-  getDataType() 隔离后逐流比较，不能混在一起统计（混流会把不同采样率的样本加总）。
+  固定窗口计时：从首批数据到达起精确采集 PERF_COLLECT_SECONDS 秒，窗口到点即截止
+  （t_end 之后到达的批次一律剔除），避免停流耗时把尾部数据算进分母造成正偏差：
+      实测采样率 = 该流投递样本数 / PERF_COLLECT_SECONDS
+  投递样本数（delivered）为主判定口径；索引跨度（span = 各段 max-min+1 之和）作
+  连续性交叉校验，双向都判：
+      delivered > span -> 重复投递；delivered < span -> 中间缺样；相等 -> 一致
+  按 getDataType() 隔离后逐流统计，绝不跨流混加（各流 sampleIndex 是独立编号空间）；
+  每个流单独记录批次数、索引分段、lostPackageCount 与批到达时间。
+  索引大幅回退（自动重连/重起流导致重置）另开一段，不计为重复。
   标称采样率取自 spec["sample_rates"]（stream -> default；聚合流的子流沿用聚合流默认值），
   spec 未声明时回退该流首批 SensorData.getSampleRate()。
-  阻抗等固定低采样率流的标称也走 spec["sample_rates"]，不再硬编码 IMPEDANCE_NOMINAL_HZ。
+  容差回归手工用例规格（DATA-PERF-001：偏差 ≤ 容差，如 ±5%）；索引跨度口径的
+  ±0.5% 偏差仅打印参考、不参与判定，采样率精判交给 test_measure_sample_rate.py。
   采样率统计与是否佩戴无关（佩戴只影响信号内容，不影响采样速率）。
 
 前置条件：
@@ -85,7 +90,8 @@ def _primary_stream(spec):
     return max(pool, key=lambda s: _stream_default_hz(spec, s))
 
 
-SAMPLE_RATE_TOLERANCE = 0.005  # 采样率容差 ±0.5%（粗判；采样率精判交给 30 分钟脚本 test_measure_sample_rate.py）
+SAMPLE_RATE_TOLERANCE = 0.05   # 采样率容差 ±5%（对齐手工用例 DATA-PERF-001「偏差 ≤ 容差，如 ±5%」）
+INFO_TOLERANCE = 0.005         # 索引跨度口径的参考偏差阈值，仅打印、不参与判定
 MIN_SAMPLES_FOR_RATE = 100    # 计算采样率所需最小样本数（保证统计精度）
 PERF_COLLECT_SECONDS = 30     # 固定窗口采集时长（秒），用于实测采样率统计
 STABILIZE_SECONDS = 10        # 起流后稳定期（秒），丢弃起流初期不稳定样本（与 30 分钟脚本预热一致）
@@ -135,73 +141,109 @@ def _nominal_for(dt, sensor_data, nominal_map):
 
 
 class RateCollector:
-    """按 DataType 分别统计样本，逐流计算各自的实际采样率。"""
+    """按 DataType 分别统计样本：投递样本数为主口径，索引跨度为连续性校验。"""
 
     def __init__(self, nominal_map=None):
         self.nominal_map = nominal_map or {}
+        self.cutoff_ts = None    # 统计截止时间（窗口 t_end），之后到达的批次不计入
         self.first_ts = None     # 首批到达时间（任意流，作为固定窗口起点）
-        self.last_ts = None      # 末批到达时间
-        self.batches = 0
-        # {data_type: {"delivered", "channels", "min_idx", "max_idx", "nominal_rate"}}
+        self.last_ts = None      # 窗口内末批到达时间
+        self.batches = 0         # 窗口内非空批次总数（跨流诊断）
+        self.after_cutoff = 0    # 窗口到点后到达、被剔除的批次数
+        # {data_type: {"delivered", "channels", "nominal_rate", "segments", "span",
+        #              "seg_first", "seg_last", "lost_pkg", "arrivals"}}
         self.by_type = {}
 
     def reset(self):
+        self.cutoff_ts = None
         self.first_ts = None
         self.last_ts = None
         self.batches = 0
+        self.after_cutoff = 0
         self.by_type = {}
 
     def on_data(self, sensor, data):
         now = time.time()
+        if self.cutoff_ts is not None and now > self.cutoff_ts:
+            # 固定窗口已到点：只统计窗口内数据，避免停流耗时把尾部算进 30s 分母
+            self.after_cutoff += 1
+            return
         if self.first_ts is None:
             self.first_ts = now
         self.last_ts = now
         items = data if isinstance(data, list) else [data]
         for d in items:
-            self.batches += 1
             try:
                 dt = d.getDataType()
-            except Exception:
-                continue
-            try:
                 n_ch = d.getChannelCount()
                 n_smp = d.getSampleCount()
             except Exception:
-                n_ch = 0
-                n_smp = 0
+                continue
             if n_ch <= 0 or n_smp <= 0:
                 continue
+            self.batches += 1
             stat = self.by_type.get(dt)
             if stat is None:
                 stat = {
                     "delivered": 0,
                     "channels": n_ch,
-                    "min_idx": None,
-                    "max_idx": None,
                     "nominal_rate": None,
+                    "segments": 0,       # 索引分段数（重置会新开一段）
+                    "span": 0,           # 已结束段的索引跨度合计
+                    "seg_first": None,   # 当前段首个索引
+                    "seg_last": None,    # 当前段末个索引
+                    "lost_pkg": 0,       # SDK 报的丢包计数（仅本流，诊断用）
+                    "arrivals": [],      # 窗口内各批到达时间（本流）
                 }
                 self.by_type[dt] = stat
             stat["delivered"] += n_smp
             if stat["nominal_rate"] is None:
                 stat["nominal_rate"] = _nominal_for(dt, d, self.nominal_map)
-            # 通道0 sampleIndex 记录该流的首末（去重后唯一样本数）
-            for si in range(n_smp):
-                try:
-                    idx = d.getSampleIndex(0, si)
-                except Exception:
-                    continue
-                if idx is None:
-                    continue
-                if stat["min_idx"] is None or idx < stat["min_idx"]:
-                    stat["min_idx"] = idx
-                if stat["max_idx"] is None or idx > stat["max_idx"]:
-                    stat["max_idx"] = idx
+            try:
+                stat["lost_pkg"] += int(d.getLostPackageCount())
+            except Exception:
+                pass
+            # 本批通道0 的首/末索引（批量取，避免逐样本遍历大包）
+            try:
+                b_first = d.getSampleIndex(0, 0)
+                b_last = d.getSampleIndex(0, n_smp - 1)
+            except Exception:
+                continue
+            if b_first is None or b_last is None:
+                continue
+            if b_last < b_first:
+                b_first, b_last = b_last, b_first
+            stat["arrivals"].append(now)
+            self._merge_indices(stat, b_first, b_last, n_smp)
+
+    @staticmethod
+    def _merge_indices(stat, b_first, b_last, n_smp):
+        """把一批索引并入当前流的分段跨度，识别正常前进/重复重叠/索引重置。"""
+        seg_first, seg_last = stat["seg_first"], stat["seg_last"]
+        if seg_first is None:
+            stat["segments"] = 1
+            stat["seg_first"], stat["seg_last"] = b_first, b_last
+            return
+        if b_first > seg_last:
+            # 正常前进（b_first > seg_last+1 即中间缺样，由「投递数 < 跨度」体现）
+            stat["seg_last"] = max(seg_last, b_last)
+            return
+        if b_first <= seg_last - 4 * n_smp:
+            # 大幅回退：自动重连/重起流导致的索引重置，另开一段，不计为重复
+            stat["span"] += seg_last - seg_first + 1
+            stat["segments"] += 1
+            stat["seg_first"], stat["seg_last"] = b_first, b_last
+            return
+        # 小幅回退：重复/重叠投递（投递数会大于索引跨度，由 diff 判定）
+        if b_last > seg_last:
+            stat["seg_last"] = b_last
 
 
-def _unique(stat):
-    if stat["min_idx"] is None or stat["max_idx"] is None:
-        return None
-    return stat["max_idx"] - stat["min_idx"] + 1
+def _close_segments(by_type):
+    """统计收尾：把每个流当前未结束段的索引跨度并入 span。"""
+    for stat in by_type.values():
+        if stat["seg_first"] is not None:
+            stat["span"] += stat["seg_last"] - stat["seg_first"] + 1
 
 
 def main():
@@ -392,6 +434,7 @@ def main():
             window_duration = None
         else:
             t_end = collector.first_ts + PERF_COLLECT_SECONDS
+            collector.cutoff_ts = t_end  # 窗口到点截断：之后到达的批次不再计入统计
             print(f"[采集] 固定窗口采集 {PERF_COLLECT_SECONDS}s ...", flush=True)
             while time.time() < t_end:
                 time.sleep(0.05)
@@ -407,8 +450,10 @@ def main():
     except Exception:
         pass
 
-    # 按 DataType 逐流统计实测采样率，与各自标称采样率对比
-    print(f"\n[统计] 批次数={collector.batches}", flush=True)
+    # 按 DataType 逐流统计：投递样本数为主口径，索引跨度为连续性校验
+    _close_segments(collector.by_type)
+    print(f"\n[统计] 批次数={collector.batches}"
+          f"（窗口到点后剔除 {collector.after_cutoff} 批）", flush=True)
     print(f"[统计] 收到数据类型: {[_dt_name(dt) for dt in collector.by_type]}", flush=True)
     print(f"[统计] 固定窗口时长={window_duration if window_duration is not None else 'N/A'}s", flush=True)
 
@@ -416,7 +461,7 @@ def main():
            "首批数据已到达", "未收到数据" if collector.first_ts is None else "已收到数据")
 
     if window_duration is None or not collector.by_type:
-        record(results, "实测采样率偏差 <= 容差（逐流去重后）", False,
+        record(results, "实测采样率偏差 <= 容差（投递口径）", False,
                f"各数据类型 |实测-标称|/标称 <= {SAMPLE_RATE_TOLERANCE:.1%}",
                "未收到任何数据，无法计算实测采样率")
     else:
@@ -424,16 +469,37 @@ def main():
             name = _dt_name(dt)
             nominal = stat["nominal_rate"]
             delivered = stat["delivered"]
-            unique = _unique(stat)
-            measured_rate = (unique / window_duration) if unique else (delivered / window_duration)
-            delivered_rate = delivered / window_duration
+            span = stat["span"]
+            diff = delivered - span
+            measured_rate = delivered / window_duration   # 主口径：投递样本数
+            span_rate = span / window_duration            # 参考口径：索引跨度
 
-            print(f"\n[{name}] 标称={nominal}Hz 通道={stat['channels']} "
-                  f"唯一样本={unique} 投递样本={delivered}", flush=True)
-            print(f"[{name}] 实测(去重)={measured_rate:.1f}Hz 实测(投递)={delivered_rate:.1f}Hz", flush=True)
+            print(f"\n[{name}] 标称={nominal}Hz 通道={stat['channels']} 投递样本={delivered} "
+                  f"索引跨度={span} 分段={stat['segments']} lostPackage={stat['lost_pkg']}", flush=True)
+            print(f"[{name}] 实测(投递)={measured_rate:.1f}Hz 实测(索引跨度)={span_rate:.1f}Hz", flush=True)
 
-            if unique is not None and unique < MIN_SAMPLES_FOR_RATE:
-                print(f"[{name}] 唯一样本 < {MIN_SAMPLES_FOR_RATE}，采样率统计精度可能不足", flush=True)
+            arrivals = stat["arrivals"]
+            if len(arrivals) >= 2:
+                gaps_ms = [(arrivals[i] - arrivals[i - 1]) * 1000
+                           for i in range(1, len(arrivals))]
+                base = collector.first_ts or arrivals[0]
+                print(f"[{name}] 批到达: 首达 +{(arrivals[0] - base) * 1000:.0f}ms "
+                      f"末达 +{(arrivals[-1] - base) * 1000:.0f}ms 批数={len(arrivals)} "
+                      f"间隔 最小={min(gaps_ms):.0f}ms 最大={max(gaps_ms):.0f}ms "
+                      f"平均={sum(gaps_ms) / len(gaps_ms):.0f}ms", flush=True)
+
+            # 连续性交叉校验（同一路流内）：投递数 vs 索引跨度，两个方向都要判
+            if diff > 0:
+                cont_txt = f"重复投递 {diff} 个样本（投递={delivered} > 索引跨度={span}）"
+            elif diff < 0:
+                cont_txt = f"中间缺样 {-diff} 个样本（投递={delivered} < 索引跨度={span}）"
+            else:
+                cont_txt = f"一致（投递={delivered} == 索引跨度={span}）"
+            record(results, f"{name} 样本索引连续（投递数 == 索引跨度）", diff == 0,
+                   "投递样本数 == 索引跨度（无重复、无缺样）", cont_txt)
+
+            if delivered < MIN_SAMPLES_FOR_RATE:
+                print(f"[{name}] 投递样本 < {MIN_SAMPLES_FOR_RATE}，采样率统计精度可能不足", flush=True)
 
             if nominal is None or nominal <= 0:
                 record(results, f"{name} 实测采样率偏差 <= 容差", False,
@@ -442,15 +508,15 @@ def main():
                 continue
 
             deviation = abs(measured_rate - nominal) / nominal
-            record(results, f"{name} 实测采样率偏差 <= 容差（去重后）", deviation <= SAMPLE_RATE_TOLERANCE,
-                   f"|实测(去重)-标称|/标称 <= {SAMPLE_RATE_TOLERANCE:.1%}",
-                   f"实测(去重)={measured_rate:.1f}Hz 实测(投递)={delivered_rate:.1f}Hz 标称={nominal:.1f}Hz 偏差={deviation:.2%}")
-
-            # 交叉验证（同一路流内）：投递样本数 vs 唯一样本数，有差异才可能是重复投递
-            if unique:
-                diff_ratio = abs(delivered - unique) / unique
-                print(f"[{name}] 投递/唯一差异={diff_ratio:.2%}"
-                      f"（{'疑似重复投递' if diff_ratio >= 0.01 else '一致'}）", flush=True)
+            span_deviation = abs(span_rate - nominal) / nominal
+            record(results, f"{name} 实测采样率偏差 <= 容差（投递口径）",
+                   deviation <= SAMPLE_RATE_TOLERANCE,
+                   f"|实测(投递)-标称|/标称 <= {SAMPLE_RATE_TOLERANCE:.1%}",
+                   f"实测(投递)={measured_rate:.1f}Hz 标称={nominal:.1f}Hz 偏差={deviation:.2%}"
+                   f"（索引跨度口径={span_rate:.1f}Hz 偏差={span_deviation:.2%}，仅参考）")
+            print(f"[{name}] 参考: 索引跨度口径偏差={span_deviation:.2%}"
+                  f"（阈值 {INFO_TOLERANCE:.1%}，仅参考不参与判定；采样率精判见 test_measure_sample_rate.py）",
+                  flush=True)
 
     # 清理
     try:

@@ -29,7 +29,6 @@
 """
 
 import os
-import re
 import sys
 import time
 import tempfile
@@ -58,11 +57,6 @@ def _nonempty(v):
     if isinstance(v, str):
         return bool(v.strip())
     return True
-
-
-def _base_name(name):
-    """去掉广播名里的 (XXXX) 尾巴，得到设备基础名（如 设备名(80F3) -> 设备名）。"""
-    return re.sub(r"\([0-9A-Fa-f]{4}\)\s*$", "", (name or "")).strip()
 
 
 def _list_bins(log_dir):
@@ -154,7 +148,6 @@ def main():
     print(f"[扫描] 目标设备: {name} {addr}", flush=True)
     record(results, "scan 匹配到目标设备", True, "scan 返回含目标设备", f"匹配到 {name} {addr}")
 
-    base_name = _base_name(name)
     identity = common.identity_of_device(target)
 
     # requireSensor
@@ -340,13 +333,13 @@ def main():
 
         # ===== 与 device spec 做基础比对（身份/通道数/采样率）=====
         try:
-            spec = common.load_spec(base_name)
-            spec_txt = f"load_spec({base_name!r}) 成功"
+            spec = common.spec_for_identity(identity)
+            spec_txt = f"spec_for_identity({identity!r}) 成功"
         except Exception as e:
             spec = None
-            spec_txt = f"load_spec({base_name!r}) 抛异常 {type(e).__name__}: {e}"
+            spec_txt = f"spec_for_identity({identity!r}) 抛异常 {type(e).__name__}: {e}"
         record(results, "加载 device spec", spec is not None,
-               f"common.load_spec({base_name!r}) 成功", spec_txt)
+               f"common.spec_for_identity({identity!r}) 成功", spec_txt)
 
         if spec is not None:
             di = info.get("device_info") or {}

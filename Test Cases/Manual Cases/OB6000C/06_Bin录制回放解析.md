@@ -83,8 +83,8 @@
 ### BIN-FUNC-009 回放还原 startTimeStamp/delay 与实收一致
 - **优先级**：P1
 - **测试目的**：验证回放保真度。
-- **流程与逻辑**：对比回放与实收的 `startTimeStamp/delay`。
-- **预期结果**：一致。
+- **流程与逻辑**：对比回放与实收的 `startTimeStamp/delay`：LIVE 端取最后一批有效数据的 `(startTimeStamp, delay)`，回放端（独立子进程、fresh profile）取首批有效数据，两者严格相等。
+- **预期结果**：回放还原的 `(startTimeStamp, delay)` 与实收严格一致；已知缺陷 7101——回放会重新生成 `startTimeStamp` 而非还原 bin 原值，此时判 FAIL 并关联问题 7101。
 - **有效性说明**：回放时间戳还原。
 - **可自动化**：auto
 - **人工介入**：无
@@ -139,3 +139,13 @@
 - **可自动化**：auto
 - **人工介入**：无
 - **测试结果**：通过
+
+### BIN-ROB-003 回放控制重复调用幂等
+- **优先级**：P1
+- **测试目的**：验证 `pauseBinReplay`/`resumeBinReplay`/`stopBinReplay` 在状态不符与重复调用下的幂等性。
+- **流程与逻辑**：先录制有效 bin（connect → 起流 → 采集 30s → stop → disconnect）；未回放时依次调用三项控制接口 → 子线程执行 `replayBinFile(path, sensor, realtime=True)` → 回放中重复 `pauseBinReplay` 两次 → 重复 `resumeBinReplay` 两次 → `stopBinReplay` 停止后再次 `stopBinReplay`。
+- **预期结果**：所有调用均不崩溃、不抛异常；状态不符或重复调用时返回 `OK` 或错误字符串均可（不强制每次 `OK`）。
+- **有效性说明**：回放控制接口不得因状态不符而崩溃或抛异常。
+- **可自动化**：auto
+- **人工介入**：无
+- **测试结果**：待测试

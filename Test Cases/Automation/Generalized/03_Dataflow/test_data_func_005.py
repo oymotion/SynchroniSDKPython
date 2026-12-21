@@ -18,10 +18,13 @@
 
 说明：
   - 各流逐个测完 setParam OFF，避免串扰（如 GEST/EMG 互斥）。
-  - 聚合流（sample_rates 中带 sub_streams 的流，如 NTF_IMU）数据按子流 DataType 投递，
-    断言类型取子流集合；非聚合流断言其自身 DataType。
+  - 本用例显式锁定拆分模式（控制器 TRANSLATE_IMU=True）；聚合流（sample_rates 中
+    带 sub_streams 的流，如 NTF_IMU）数据按子流 DataType 投递，断言类型取子流集合；
+    非聚合流断言其自身 DataType。聚合模式由 DATA-FUNC-016 覆盖。
   - 采集时长按流默认采样率推导：低采样率流（如 1Hz 阻抗）需更长采集凑满一批。
   - 通道数口径取自 spec["streams"] 的 channels，不再写死 DeviceInfo 字段名。
+  - 伴随流（spec["sample_rates"] 的 co_stream，如阻抗需与 EEG 同起才有数据）：测该流时
+    先一起开伴随流，测完一起 OFF；否则伴随型流单独开不会产出任何数据。
 
 前置条件：
   - 主机(电脑)：蓝牙已开启
@@ -80,6 +83,14 @@ def _stream_sub_streams(spec, stream_name):
     return []
 
 
+def _stream_co_stream(spec, stream_name):
+    """该流的伴随流（spec["sample_rates"] 里的 co_stream）；无则 None。"""
+    for e in (spec.get("sample_rates") or {}).values():
+        if e.get("stream") == stream_name and e.get("co_stream"):
+            return e.get("co_stream")
+    return None
+
+
 def _collect_seconds_for(spec, stream_name):
     hz = _stream_default_hz(spec, stream_name)
     if hz > 0:
@@ -92,8 +103,10 @@ def _collect_seconds_for(spec, stream_name):
 def _build_modalities(spec):
     """把 spec["streams"] 转成逐流测试清单（含支持与不支持的流）。
 
-    返回 [(stream_key, DataType, channels, supported, 动作提示, 采集秒数, 断言类型列表), ...]。
-    断言类型列表非 None 时按这些类型聚合统计样本（聚合流如 NTF_IMU 按子流投递）。
+    返回 [(stream_key, DataType, channels, supported, 动作提示, 采集秒数, 断言类型列表,
+    伴随流), ...]。
+    断言类型列表非 None 时按这些类型聚合统计样本（聚合流如 NTF_IMU 按子流投递）；
+    伴随流非 None 时测该流需先把伴随流一起打开（如阻抗需与 EEG 同起才有数据）。
     """
     mods = []
     for stream_key, cap in (spec.get("streams") or {}).items():
@@ -105,8 +118,13 @@ def _build_modalities(spec):
         subs = _stream_sub_streams(spec, stream_key)
         assert_types = [getattr(DataType, s) for s in subs if getattr(DataType, s, None) is not None] or None
         collect_sec = _collect_seconds_for(spec, stream_key)
-        hint = f"请激发该数据流对应的信号（佩戴/动作/晃动等），让 {stream_key} 产生数据"
-        mods.append((stream_key, dt, channels, supported, hint, collect_sec, assert_types))
+        co_stream = _stream_co_stream(spec, stream_key)
+        if co_stream:
+            hint = (f"请佩戴到位并让电极接触良好（伴随流 {co_stream} 会一起开启），"
+                    f"让 {stream_key} 产生数据")
+        else:
+            hint = f"请激发该数据流对应的信号（佩戴/动作/晃动等），让 {stream_key} 产生数据"
+        mods.append((stream_key, dt, channels, supported, hint, collect_sec, assert_types, co_stream))
     return mods
 
 # DeviceInfo 候选字段（来自 README L313-323 与 example），用于运行时 dump 验证真实字段名
@@ -264,6 +282,25 @@ def main():
     print(f"[init] SensorProfile.init() -> {init_txt}", flush=True)
     record(results, "SensorProfile.init 返回 True", iret is True, "init() 返回 True", f"init() -> {init_txt}")
 
+    # 显式锁定拆分模式，避免控制器残留/默认聚合导致子流断言误报
+    split_status, split_txt = common.set_imu_translate_mode(ctrl, aggregate=False)
+    print(f"\n[模式] 锁定 IMU 拆分模式（TRANSLATE_IMU=True）: {split_txt}", flush=True)
+    if split_status != "ok":
+        rejected = (split_status == "rejected")
+        record(results, "锁定 IMU 拆分模式（TRANSLATE_IMU=True）",
+               None if rejected else False,
+               'ctrl.setParam("TRANSLATE_IMU","True") 返回 OK 且回读 True',
+               f"{split_txt}（{'设备/SDK 不支持该开关' if rejected else '拆分模式未生效'}）")
+        print("[SKIP] 设备/SDK 不支持 TRANSLATE_IMU 开关，跳过本用例" if rejected
+              else "[FAIL] 锁定 IMU 拆分模式失败", flush=True)
+        try:
+            sensor.disconnect()
+        except Exception:
+            pass
+        print("\n结论: " + ("SKIP" if rejected else "FAIL"), flush=True)
+        ctrl.terminate()
+        return
+
     # getDeviceInfo（运行时 dump，供交叉验证；能力判定以 spec 为准）
     info = sensor.getDeviceInfo()
     record(results, "getDeviceInfo() 返回 DeviceInfo", info is not None,
@@ -281,15 +318,16 @@ def main():
 
     # 先全部 OFF，清理初始状态（尤其 GEST/EMG 互斥）
     print("\n[准备] 关闭所有目标流，清理初始状态 ...", flush=True)
-    for stream_key, _dt, _ch, _supported, _hint, _sec, _assert_types in modalities:
+    for stream_key, _dt, _ch, _supported, _hint, _sec, _assert_types, _co in modalities:
         try:
             sensor.setParam(stream_key, "OFF")
         except Exception as e:
             print(f"  [清理] {stream_key} OFF 抛异常 {type(e).__name__}: {e}", flush=True)
 
-    for stream_key, dt, channels, supported, hint, collect_sec, assert_types in modalities:
+    for stream_key, dt, channels, supported, hint, collect_sec, assert_types, co_stream in modalities:
         print(f"\n{'=' * 40}", flush=True)
-        print(f"[流] {stream_key}  DataType={_dt_name(dt)}  channels={channels}  supported={supported}", flush=True)
+        print(f"[流] {stream_key}  DataType={_dt_name(dt)}  channels={channels}  "
+              f"supported={supported}  co_stream={co_stream}", flush=True)
         print("=" * 40, flush=True)
 
         if not supported:
@@ -299,7 +337,13 @@ def main():
             print(f"[SKIP] {stream_key} 设备不支持（spec channels==0），跳过", flush=True)
             continue
 
-        # setParam ON
+        # setParam ON（伴随流先开，否则如阻抗这类伴随型流不会产数）
+        if co_stream:
+            try:
+                c_ret = sensor.setParam(co_stream, "ON")
+            except Exception as e:
+                c_ret = f"抛异常 {type(e).__name__}: {e}"
+            print(f"[setParam] 伴随流 SensorProfile.setParam({co_stream!r}, 'ON') -> {c_ret!r}", flush=True)
         try:
             p_ret = sensor.setParam(stream_key, "ON")
         except Exception as e:
@@ -321,7 +365,7 @@ def main():
         collector.clear()
         time.sleep(collect_sec)
 
-        # 停流 + 关流
+        # 停流 + 关流（伴随流一起关，避免串扰）
         try:
             sensor.stopDataNotification()
         except Exception:
@@ -330,6 +374,11 @@ def main():
             sensor.setParam(stream_key, "OFF")
         except Exception:
             pass
+        if co_stream:
+            try:
+                sensor.setParam(co_stream, "OFF")
+            except Exception:
+                pass
 
         # 统计该流数据：assert_types 非 None 时按子流多类型聚合（聚合流按子流投递）
         if assert_types:

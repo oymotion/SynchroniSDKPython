@@ -42,7 +42,7 @@ SPEC = {
         "NTF_PPG": {"supported": False, "channels": 0},  # DeviceInfo=0
     },
 
-    # ===== NTF_IMU 聚合流的子通道组成（无独立 NTF_IMU 数据类型时按多路投递）=====
+    # ===== NTF_IMU 聚合流的子通道组成（拆分模式按多路投递，聚合模式为 NTF_IMU 聚合批）=====
     "imu_sub_channels": {'AccChannelCount': 3, 'GyroChannelCount': 3, 'EulerChannelCount': 3, 'QuatChannelCount': 4},
 
     # ===== 滤波开关（FILTER_* 支持 ON/OFF）=====

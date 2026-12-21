@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ASYNC-FUNC-006：asyncGetParam 获取参数，与同步 getParam 结果一致。
+"""ASYNC-FUNC-006：asyncGetParam 与同步一致。
 
 对应用例：09_异步接口.md -> ASYNC-FUNC-006
 可自动化：auto（需待测设备上电在范围内）

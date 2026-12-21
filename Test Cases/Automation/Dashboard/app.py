@@ -253,8 +253,15 @@ class Dashboard:
         self.pending_params: dict[str, dict] = {}
         # 固件版本缓存（identity -> "V1.0.8（Hardware 1.40）"），避免每次出报告都重连设备
         self.firmware_cache: dict[str, str] = {}
+        # 首次运行前后台预读固件：_awaiting_start 表示在等读完后启动用例，_firmware_priming 表示正在后台读
+        self._awaiting_start = False
+        self._firmware_priming = False
         # 本轮刚跑完的用例结果缓存（导出时与磁盘结果合并）
         self.session_results: dict[str, dict] = {}
+        # 用例行状态徽章的容器槽（case.key -> element），只重建单行、避免整表重建导致滚动回顶
+        self._status_slots: dict[str, object] = {}
+        # 用例行「证据」下载链接的容器槽（case.key -> element），跑完有新证据包时单独刷新
+        self._evidence_slots: dict[str, object] = {}
 
         self._reload_catalog()
         self._build()
@@ -561,6 +568,8 @@ class Dashboard:
                 row.on("click", lambda _e, ch=chapter: self.select_chapter(ch))
 
     def render_cases(self) -> None:
+        self._status_slots = {}
+        self._evidence_slots = {}
         self.case_box.clear()
         chapter = self.current_chapter
         if not chapter:
@@ -580,39 +589,27 @@ class Dashboard:
                 rec = self.store.get_result(case.key) or {}
                 status = rec.get("status", "")
                 row = ui.row().classes(
-                    "case-row w-full items-center gap-3 px-2 no-wrap cursor-pointer"
+                    "case-row w-full items-center gap-3 px-2 no-wrap"
                 )
                 with row:
                     ui.label(case.case_id).classes("case-id font-mono text-[12px] w-28 shrink-0")
                     ui.label(case.title).classes("text-sm grow truncate")
                     if case.auto_type == "manual":
-                        # 仅作提示/入口：点击事件冒泡到整行，由 _on_case_click 统一打开详情
                         ui.button(icon="tune") \
                             .props("flat dense outline size=sm") \
                             .classes("shrink-0") \
-                            .tooltip("查看脚本说明 / 修改运行参数")
-                    evidence = rec.get("evidence") or ""
-                    if evidence:
-                        evidence_link = ui.link("证据", f"/evidence/{Path(evidence).name}") \
-                            .props("download") \
-                            .classes("text-xs shrink-0") \
-                            .tooltip(evidence)
-                        # 阻止冒泡到整行（否则点「证据」会触发重跑）
-                        evidence_link.on("click.stop", lambda _e=None: None)
+                            .tooltip("查看脚本说明 / 修改运行参数") \
+                            .on("click.stop", lambda _e=None, c=case: self._open_detail(c))
+                    evidence_slot = ui.element("div").classes("shrink-0")
+                    self._evidence_slots[case.key] = evidence_slot
+                    with evidence_slot:
+                        self._evidence_link(case, rec)
                     ui.badge(AUTO_TYPE_LABEL.get(case.auto_type, case.auto_type)).props("outline") \
                         .classes("shrink-0 w-16 flex items-center justify-center")
-                    status_label = STATUS_LABEL.get(status, "未运行")
-                    status_color = STATUS_COLOR.get(status, "grey")
-                    with ui.button(status_label) \
-                            .props(f"unelevated dense size=sm color={status_color}") \
-                            .classes("shrink-0 w-16") \
-                            .on("click.stop", lambda _e=None: None):
-                        with ui.menu():
-                            for value, text in (("PASS", "通过"), ("FAIL", "失败"),
-                                                ("SKIP", "跳过"), ("", "未运行")):
-                                ui.menu_item(text, on_click=lambda _e=None, c=case, v=value:
-                                             self._set_manual_status(c, v))
-                row.on("click", lambda _e, c=case: self._on_case_click(c))
+                    status_slot = ui.element("div").classes("shrink-0")
+                    self._status_slots[case.key] = status_slot
+                    with status_slot:
+                        self._status_badge(case, status)
 
     def _status_of(self, case) -> str:
         """用例结果状态；未运行返回 NONE，便于筛选与统计。"""
@@ -646,22 +643,82 @@ class Dashboard:
             return
         self.run_cases(failed)
 
-    def _refresh_case_status(self, key: str) -> None:
-        self.render_cases()
+    def _status_badge(self, case, status: str) -> None:
+        """渲染单条用例的状态徽章（未运行=运行 / 运行中=静态 / 结果=重跑+手动标记）。"""
+        running = self.current_case is not None and self.current_case.key == case.key
+        if running:
+            ui.button("运行中") \
+                .props("unelevated dense size=sm color=primary") \
+                .classes("shrink-0 w-16") \
+                .disable()
+        elif status == "":
+            ui.button("未运行") \
+                .props("unelevated dense size=sm color=grey") \
+                .classes("shrink-0 w-16") \
+                .on("click.stop", lambda _e=None, c=case: self._run_single(c))
+        else:
+            status_label = STATUS_LABEL.get(status, "未运行")
+            status_color = STATUS_COLOR.get(status, "grey")
+            with ui.button(status_label) \
+                    .props(f"unelevated dense size=sm color={status_color}") \
+                    .classes("shrink-0 w-16") \
+                    .on("click.stop", lambda _e=None: None):
+                with ui.menu():
+                    ui.menu_item("重跑", on_click=lambda _e=None, c=case:
+                                 self._run_single(c))
+                    ui.separator()
+                    for value, text in (("PASS", "通过"), ("FAIL", "失败"),
+                                        ("SKIP", "跳过"), ("", "未运行")):
+                        ui.menu_item(text, on_click=lambda _e=None, c=case, v=value:
+                                     self._set_manual_status(c, v))
+
+    def _evidence_link(self, case, rec: dict) -> None:
+        """用例行的「证据」下载链接；没有证据包时不渲染。"""
+        evidence = rec.get("evidence") or ""
+        if not evidence:
+            return
+        ui.link("证据", f"/evidence/{Path(evidence).name}") \
+            .props("download") \
+            .classes("text-xs shrink-0") \
+            .tooltip(evidence) \
+            .on("click.stop", lambda _e=None: None)
+
+    def _refresh_case_evidence(self, case) -> None:
+        """只重建单条用例的「证据」链接，避免整表重建导致滚动条回顶。"""
+        slot = self._evidence_slots.get(case.key)
+        if slot is None:
+            return
+        rec = self.store.get_result(case.key) or {}
+        slot.clear()
+        with slot:
+            self._evidence_link(case, rec)
+
+    def _refresh_case_badge(self, case) -> None:
+        """只重建单条用例的状态徽章与证据链接，不重建整表，避免滚动条回顶。"""
+        self._refresh_case_evidence(case)
+        slot = self._status_slots.get(case.key)
+        if slot is None:
+            return
+        status = (self.store.get_result(case.key) or {}).get("status", "")
+        slot.clear()
+        with slot:
+            self._status_badge(case, status)
 
     def _set_manual_status(self, case, status) -> None:
         """手工标记用例状态（PASS/FAIL/SKIP/未运行），并纳入本轮报告。"""
         self.store.set_status(case.key, status, device=self.selected_device)
         self.session_results[case.key] = self.store.get_result(case.key)
         self.render_chapters()
-        self.render_cases()
+        self._refresh_case_badge(case)
+        if self.current_chapter is not None:
+            self._render_stats(self.current_chapter)
 
-    def _on_case_click(self, case) -> None:
-        """手工/工具脚本先看说明与参数；自动化用例保持「点击即运行」。"""
-        if case.auto_type == "manual" or case.params:
+    def _run_single(self, case) -> None:
+        """单条运行（点「未运行」按钮或菜单「重跑」）；有必填参数的先弹详情填参。"""
+        if any(p.get("required") for p in case.params):
             self._open_detail(case)
-        else:
-            self.run_cases([case])
+            return
+        self.run_cases([case])
 
     def _param_input(self, param: dict):
         """按参数 schema 生成输入控件（choice/int/float/list/str/bool）。"""
@@ -798,10 +855,11 @@ class Dashboard:
                       type="warning", timeout=6000)
             if not cases:
                 return
-        if not self.sdk_version:
-            self.sdk_version = _sdk_version()
-            self.ble_backend = _ble_backend_name()
-            self._refresh_subtitle()
+        # 每次开跑都重读 SDK 版本与后端：dongle 插拔/系统蓝牙切换后缓存值会过期，
+        # 写进证据包 env.txt 就会与本次 SDK 日志不一致
+        self.sdk_version = _sdk_version() or self.sdk_version
+        self.ble_backend = _ble_backend_name() or self.ble_backend
+        self._refresh_subtitle()
         self.run_queue = list(cases)
         self.run_total = len(self.run_queue)
         self.run_done = 0
@@ -813,7 +871,15 @@ class Dashboard:
         self.btn_run_auto.disable()
         self.btn_retry.disable()
         self.btn_stop.enable()
-        self._start_next()
+        # 启动用例前（设备仍在广播窗口期）后台先读一次固件并缓存；
+        # 否则用例跑完后设备已断开、不广播，出报告时再扫就扫不到固件。
+        if self.selected_device not in self.firmware_cache:
+            self._awaiting_start = True
+            self._firmware_priming = True
+            self.run_progress.text = "读取设备固件…"
+            threading.Thread(target=self._prime_firmware, daemon=True).start()
+        else:
+            self._start_next()
 
     def _needs_multi_targets(self, case) -> bool:
         """多设备用例（05 章节，或依赖 multi_common / scan_and_match_all 的脚本）才注入联合目标名单。"""
@@ -844,6 +910,7 @@ class Dashboard:
             return
         case = self.run_queue.pop(0)
         self.current_case = case
+        self._refresh_case_badge(case)
         name_prefix, _ = self._device_meta()
         self.log_title.text = f"运行日志 · {case.case_id}"
         self.run_progress.text = f"{self.run_done}/{self.run_total}"
@@ -861,6 +928,11 @@ class Dashboard:
         runner.start()
 
     def _drain(self) -> None:
+        if self._awaiting_start:
+            if not self._firmware_priming:
+                self._awaiting_start = False
+                self._start_next()
+            return
         runner = self.active_runner
         if runner is None:
             return
@@ -904,6 +976,7 @@ class Dashboard:
             note=event.get("note", ""),
             log_path=event.get("log_path", ""),
             evidence=event.get("evidence", ""),
+            ble_backend=event.get("ble_backend", ""),
         )
         self.session_results[case.key] = record
         if record.get("evidence"):
@@ -912,7 +985,9 @@ class Dashboard:
         self.run_progress.text = f"{self.run_done}/{self.run_total}"
         self.log_title.text = f"运行日志 · {case.case_id}（{STATUS_LABEL.get(event.get('status'), '')}）"
         self.render_chapters()
-        self._refresh_case_status(case.key)
+        self._refresh_case_badge(case)
+        if self.current_chapter is not None:
+            self._render_stats(self.current_chapter)
         if self.run_queue:
             self._start_next()
         else:
@@ -920,6 +995,11 @@ class Dashboard:
 
     def stop_run(self) -> None:
         self.run_queue = []
+        if self._awaiting_start:
+            # 还在后台读固件、尚未启动用例：取消等待并恢复正常按钮状态
+            self._awaiting_start = False
+            self._finish_batch()
+            return
         if self.active_runner:
             self.active_runner.stop()
         self.btn_stop.disable()
@@ -995,6 +1075,14 @@ class Dashboard:
                 .classes("text-xs")
         self.log.push(f"报告已生成：{path}")
         return path
+
+    def _prime_firmware(self) -> None:
+        """后台线程预读固件并写缓存，读完置位，由 _drain 恢复启动用例。"""
+        try:
+            self._read_firmware()
+        except Exception:
+            pass
+        self._firmware_priming = False
 
     def _read_firmware(self) -> str:
         """短连接目标设备读取固件/硬件版本，失败返回空串（报告显示 —）。"""

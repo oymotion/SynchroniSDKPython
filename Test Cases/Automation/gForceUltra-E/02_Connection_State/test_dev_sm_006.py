@@ -133,7 +133,7 @@ def main():
     print("[执行] 子进程在 Disconnected 状态调用 init/setParam/startDataNotification ...", flush=True)
     try:
         r = subprocess.run([sys.executable, '-c', PROBE],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, PYTHONIOENCODING="utf-8"), timeout=60)
         rc = r.returncode
         out = r.stdout or ''
         err = r.stderr or ''
