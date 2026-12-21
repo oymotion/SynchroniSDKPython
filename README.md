@@ -15,12 +15,13 @@ MIT
 ## Installation
 
 ```sh
-pip install "sensor-sdk>=1.3.0"
+pip install "sensor-sdk>=1.5.0"
 ```
 
 Requires Python >= 3.10. One wheel per platform covers every supported
 Python version: Windows x64, Linux x86_64 / arm64 (manylinux_2_28), and
-macOS arm64.
+macOS arm64. The package is a pure-ctypes binding over the bundled native
+SDK library (`sensor/bin/`), so no compiler or build step is needed.
 
 ### USB Bluetooth dongle (bumble backend)
 
@@ -57,11 +58,13 @@ if not SensorControllerInstance.hasDeviceFoundCallback:
     SensorControllerInstance.onDeviceFoundCallback = on_device_callback
 ```
 
-Use `def getVersion() -> str` to get the SDK version string.
+Use `def getVersion() -> str` to get the SDK version string (it may carry a git suffix, e.g. `1.5.0+g14693da5`).
 
 ```python
 version = SensorControllerInstance.getVersion()
 ```
+
+`sensor.__version__` is the Python package version, and `sensor.capi_version()` returns the native C API version number (`26` in 1.5.0).
 
 ### 2. Start scan
 
@@ -71,7 +74,7 @@ Use `def startScan(periodInMs: int) -> bool` to start scan
 success = SensorControllerInstance.startScan(6000)
 ```
 
-returns true if start scan success, periodInMS means onDeviceCallback will be called every periodInMS
+returns true if start scan success, periodInMS means onDeviceCallback will be called every periodInMS. `periodInMs` must be a positive int within `1..0x7FFFFFFF`; any other value raises `ValueError`.
 
 Use `def scan(period: int) -> list[BLEDevice]` to scan once time
 
@@ -80,6 +83,15 @@ bleDevices = SensorControllerInstance.scan(6000)
 ```
 
 The asynchronous variant is `asyncScan(period: int) -> list[BLEDevice]`.
+
+Use `onScanStateChange` (alias `on_scan_state_change`) to be notified when the scan state changes. The callback signature is `(is_scanning: bool, error_msg: str)`:
+
+```python
+def on_scan_state(scanning: bool, error: str):
+    pass
+
+SensorControllerInstance.onScanStateChange = on_scan_state
+```
 
 ### 3. Stop scan
 
@@ -137,6 +149,12 @@ Use `def getConnectedSensors() -> list[SensorProfile]` to get connected SensorPr
 
 ```python
 sensorProfiles = SensorControllerInstance.getConnectedSensors()
+```
+
+Use `def getSensors() -> list[SensorProfile]` to get all SensorProfiles managed by the controller, whether connected or not:
+
+```python
+sensorProfiles = SensorControllerInstance.getSensors()
 ```
 
 ### 9. Get Connected BLE Devices
@@ -208,6 +226,8 @@ sensorProfile.onDataCallback = on_data_callback
 
 Callbacks run on SDK background threads: keep them short or thread-safe, and update UI through your framework's main-thread mechanism (e.g. Qt signals).
 
+Each callback property is available in both PascalCase and snake_case (for example `onDataCallback` / `on_sensor_notify_data`, `onStateChanged` / `on_state_change`).
+
 A fifth callback, `onAutoReconnect`, customizes stream recovery after an abnormal disconnect — see section 15.1.
 
 ### 12. Connect device
@@ -264,10 +284,19 @@ bleDevice = sensorProfile.BLEDevice
 
 ### 15.1 Auto reconnect and resume data stream
 
-Use `property autoReconnect: bool` (SDK default `True`) to control automatic recovery. The property is a locally cached mirror of the setting: reading it before you ever assign it reports `False` even though the SDK layer defaults to enabled, so set it explicitly once if the read value matters. While `True` and the device is streaming, an abnormal disconnect is followed by automatic reconnect → `init()` with the previous init arguments → re-applying the `setParam` parameters from the previous streaming session → `startDataNotification()`. Recovery retries on the next successful reconnect if a step fails. Explicit user calls (`connect()`, `disconnect()`, `stopDataNotification()`) cancel the pending resume, and setting `autoReconnect = False` disables the behavior entirely.
+Use `property autoReconnect: bool` (SDK default `True`) to control automatic recovery; reading the property returns the current SDK setting. While `True` and the device is streaming, an abnormal disconnect is followed by automatic reconnect → `init()` with the previous init arguments → re-applying the `setParam` parameters from the previous streaming session → `startDataNotification()`. Recovery retries on the next successful reconnect if a step fails. Explicit user calls (`connect()`, `disconnect()`, `stopDataNotification()`) cancel the pending resume, and setting `autoReconnect = False` disables the behavior entirely.
 
 ```python
 sensorProfile.autoReconnect = True   # default; set False to opt out
+```
+
+Use `property isAutoReconnecting: bool` to check whether an automatic reconnect is currently in progress, and `onAutoReconnectingStateChange` (alias `on_auto_reconnecting_state_change`) to be notified when it starts or ends. The callback signature is `(sensor, is_auto_reconnecting: bool)`:
+
+```python
+def on_auto_reconnecting(sensor, reconnecting: bool):
+    pass
+
+sensorProfile.onAutoReconnectingStateChange = on_auto_reconnecting
 ```
 
 **Custom recovery via `onAutoReconnect`** (default `None`): when the auto-reconnect finds the disconnected device again (back in `Ready`, about to resume), this callback is invoked instead of the default flow.
@@ -302,18 +331,24 @@ Please call after device in 'Ready' state and `init()` has succeeded, returns No
     deviceInfo = sensorProfile.getDeviceInfo()
 
 # deviceInfo is a DeviceInfo object with attributes:
-#   DeviceName, ModelName, HardwareVersion, FirmwareVersion, MTUSize
+#   DeviceName, ModelName, HardwareVersion, FirmwareVersion, MTUSize,
+#   IsMTUFine, Backend
 #   plus a ChannelCount / SampleRate attribute pair for each modality:
-#   Ppg, Spo2, Impe, Emg, Eeg, Ecg, Acc, Gyro, Brth, MagAngle, Euler, Quat, Gest
+#   Ppg, Spo2, Impe, Emg, Eeg, Ecg, Acc, Gyro, Brth, Angle, Mag, Euler,
+#   Quat, Gest
 #   plus EmgMaxSampleRate / EegMaxSampleRate / EcgMaxSampleRate: the maximum
 #   sample rate reported by the device capability query (0 = not reported).
+#   plus EmgGain / EegGain / EcgGain: the AFE gain reported by the device.
 #   plus ImuChannelCount / ImuSampleRate: the aggregated NTF_IMU stream
 #   (0 = no aggregated stream, use the four separate ACC/GYRO/EULER/QUAT
 #   streams instead).
 #   plus ConnectionIntervalMs / PeripheralLatency / SupervisionTimeoutMs:
 #   the negotiated BLE link parameters (0 / -1 / 0 = unknown).
-# e.g. deviceInfo.EmgChannelCount, deviceInfo.EegSampleRate
+# e.g. deviceInfo.EmgChannelCount, deviceInfo.EegSampleRate,
+#      deviceInfo.MagChannelCount, deviceInfo.AngleSampleRate
 ```
+
+Use `def fetchDeviceInfo(timeoutInMS: int = 0) -> DeviceInfo | None` (async variant: `asyncFetchDeviceInfo`) to actively query fresh device information from the device.
 
 Use `onDeviceInfoUpdate` to get notified when the DeviceInfo changes after init — e.g. the link parameters are updated by the peripheral shortly after connect, or `EEG_SAMPLE_RATE` changes the reported rates.
 
@@ -326,7 +361,7 @@ sensorProfile.onDeviceInfoUpdate = on_device_info_update
 
 ### 17. Init data transfer
 
-Use `def init(packageSampleCount: int, powerRefreshInterval: int) -> bool`.
+Use `def init(packageSampleCount: int, powerRefreshInterval: int, timeoutInMS: int = 0) -> bool`.
 
 Please call after device in 'Ready' state, return True if init succeed.
 
@@ -347,7 +382,7 @@ hasInited = sensorProfile.hasInited
 
 ### 19. DataNotify
 
-Use `def startDataNotification() -> bool` to start data notification.
+Use `def startDataNotification(timeoutInMS: int = 0) -> bool` to start data notification.
 
 Please call if hasInited return True
 
@@ -387,11 +422,12 @@ Data type list：
 class DataType(IntEnum):
     NTF_ACC = 0x1            # acceleration, unit is g
     NTF_GYRO = 0x2           # gyroscope, unit is degree/s
+    NTF_MAG = 0x3            # magnetometer, unit is uT
     NTF_EULER_DATA = 0x4     # euler angle, unit is degree
     NTF_QUATERNION = 0x5     # quaternion (w, x, y, z)
     NTF_GEST = 0x07          # gesture id
     NTF_EMG = 0x8            # unit is uV
-    NTF_MAG_ANGLE_DATA = 0x0D
+    NTF_ANGLE_DATA = 0x0D    # joint angle, unit is degree
     NTF_EEG = 0x10           # unit is uV
     NTF_ECG = 0x11           # unit is uV
     NTF_IMPEDANCE = 0x12     # electrode impedance
@@ -406,7 +442,7 @@ class DataType(IntEnum):
 
 Process data in onDataCallback. Each invocation delivers a list of SensorData batches parsed together; loop over the list to process each batch. SensorData's public interface:
 
-- metadata: `getDeviceMac()` / `getDataType()` / `getSampleRate()` / `getChannelCount()` / `getSampleCount()` / `getChannelMask()` / `getLostPackageCount()` / `getStartTimeStamp()` / `getStartTimeSec()` (wall-clock stream-start anchor in Unix seconds, 0.0 when unknown) / `getDelay()` / `isDataValid()`
+- metadata: `getDeviceMac()` / `getDeviceName()` / `getDataType()` / `getSampleRate()` / `getChannelCount()` / `getSampleCount()` / `getChannelMask()` / `getLostPackageCount()` / `getStartTimeStamp()` / `getStartTimeSec()` (wall-clock stream-start anchor in Unix seconds, 0.0 when unknown) / `getDelay()` / `isDataValid()`
 - whole batch: read-only `startSampleIndex` property, `isChannelEnabled(ch)` to test a channel against the channel mask, `as_numpy()` for a NumPy structured-array view of the whole batch shaped `(channelCount, sampleCount)` (requires numpy), `clone()` for a deep copy
 - single-point accessors (`ci` = channel index, `si` = sample index): `getChannelSample(ci, si)` returns the `Sample`; `getData(ci, si)` / `getRawData(ci, si)` / `getImpedance(ci, si)` / `getSaturation(ci, si)` / `getSampleIndex(ci, si)` / `getTimeStampInMs(ci, si)` / `getAbsTimeStampInSec(ci, si)` (absolute timestamp in seconds, 0.0 when the stream-start anchor is unknown) / `isLost(ci, si)` return the individual field
 - Sample fields (`data`, `rawData`, `impedance`, `saturation`, `sampleIndex`, `channelIndex`, `absTimeStampInSec`, `isLost`) are plain attributes.
@@ -442,7 +478,7 @@ sensorProfile.onDataCallback = on_data_callback
 
 #### 19.2 Stop data transfer
 
-Use `def stopDataNotification() -> bool` to stop data transfer.
+Use `def stopDataNotification(timeoutInMS: int = 0) -> bool` to stop data transfer.
 
 ```python
 success = sensorProfile.stopDataNotification()
@@ -454,6 +490,15 @@ Use `property isDataTransfering: bool` to check if it's data transfering.
 
 ```python
 isDataTransfering = sensorProfile.isDataTransfering
+```
+
+Use `onDataTransferStateChange` (alias `on_data_transfer_state_change`) to be notified when streaming starts or stops (including bin replay). The callback signature is `(sensor, is_transferring: bool)`:
+
+```python
+def on_data_transfer_state(sensor, transferring: bool):
+    pass
+
+sensorProfile.onDataTransferStateChange = on_data_transfer_state
 ```
 
 ### 20. Get battery level
@@ -500,12 +545,17 @@ result = sensorProfile.setParam("NTF_ECG", "ON")
 result = sensorProfile.setParam("NTF_IMU", "ON")
 result = sensorProfile.setParam("NTF_BRTH", "ON")
 result = sensorProfile.setParam("NTF_IMPEDANCE", "ON")
-result = sensorProfile.setParam("NTF_MAG_ANGLE", "ON")
+result = sensorProfile.setParam("NTF_ANGLE", "ON")
 result = sensorProfile.setParam("NTF_PPG", "ON")
 result = sensorProfile.setParam("NTF_PPG_RAW", "ON")   # alias of NTF_PPG
 result = sensorProfile.setParam("NTF_SPO2", "ON")
 # set data stream to ON or OFF, result is "OK" if succeed
+# NTF_ANGLE is the setParam key for the joint-angle stream; NTF_ANGLE_DATA
+# is the DataType name only, and the old NTF_MAG_ANGLE key is no longer
+# supported.
 # NTF_IMU switches the four split ACC/GYRO/EULER/QUAT streams together.
+# The magnetometer stream (NTF_MAG) has no independent setParam switch and
+# follows NTF_IMU.
 # Note: on legacy EMG devices, NTF_GEST and NTF_EMG are mutually exclusive.
 
 # Firmware filter toggles
@@ -515,14 +565,14 @@ result = sensorProfile.setParam("FILTER_50HZ", "ON")
 # EEG/ECG sample rate (bound together on devices that have both)
 result = sensorProfile.setParam("EEG_SAMPLE_RATE", "500")
 # The value is validated against the device-reported capability list (see
-# getParam("EEG_SAMPLE_RATE_LIST")); an unsupported value returns
-# "Error: unsupported sample rate ...". While streaming, the stream is
-# restarted so the new rate takes effect.
+# getParam("EEG_SAMPLE_RATE_LIST")); an unsupported value raises
+# IOError("Error: unsupported sample rate ..."). While streaming, the stream
+# is restarted so the new rate takes effect.
 
 # EMG sample rate (new EMG devices only)
 result = sensorProfile.setParam("EMG_SAMPLE_RATE", "500")
-# Validated against getParam("EMG_SAMPLE_RATE_LIST"); command failure returns
-# "ERROR: set_emg_sample_rate fail".
+# Validated against getParam("EMG_SAMPLE_RATE_LIST"); command failure raises
+# IOError("ERROR: set_emg_sample_rate fail").
 
 # IMU sample rate (only devices that report the extended IMU capability;
 # old firmware has a fixed 50 Hz and an empty IMU_SAMPLE_RATE_LIST)
@@ -532,9 +582,10 @@ result = sensorProfile.setParam("IMU_SAMPLE_RATE", "100")
 result = sensorProfile.setParam("PPG_SAMPLE_RATE", "50")
 
 # EMG resolution (legacy RAW-signal EMG devices only; new EMG / envelope /
-# angle devices answer "Error: not supported ..." and EMG_RESOLUTION_LIST is
-# empty there). "8" or "12"; "12:<batch_len>" picks an explicit batch length,
-# plain "12" takes the largest payload for the negotiated MTU.
+# angle devices raise IOError("Error: not supported ...") and
+# EMG_RESOLUTION_LIST is empty there). "8" or "12"; "12:<batch_len>" picks an
+# explicit batch length, plain "12" takes the largest payload for the
+# negotiated MTU.
 result = sensorProfile.setParam("EMG_RESOLUTION", "12")
 
 # Flush the session's pending bin capture records and the SDK log queue to
@@ -594,13 +645,13 @@ result = sensorProfile.getParam("EEG_SAMPLE_RATE")
 
 result = sensorProfile.getParam("EEG_SAMPLE_RATE_LIST")
 # Returns the device-reported selectable sample rates (EEG/ECG bound, pipe-
-# separated), e.g. "250|500"; "Error: Not supported" when the device did not
-# report a capability
+# separated), e.g. "250|500"; raises IOError("Error: Not supported") when the
+# device did not report a capability
 
 # The same pair exists for the other stream families, each answering the
-# current rate and the pipe-separated option list ("0" / "Error: Not
-# supported" when the stream does not exist or the capability was never
-# reported):
+# current rate and the pipe-separated option list ("0" / raises
+# IOError("Error: Not supported") when the stream does not exist or the
+# capability was never reported):
 result = sensorProfile.getParam("EMG_SAMPLE_RATE")        # + EMG_SAMPLE_RATE_LIST
 result = sensorProfile.getParam("IMU_SAMPLE_RATE")        # + IMU_SAMPLE_RATE_LIST
 result = sensorProfile.getParam("PPG_SAMPLE_RATE")        # + PPG_SAMPLE_RATE_LIST
@@ -616,7 +667,7 @@ result = sensorProfile.getParam("DEBUG_LOG_PATH")
 result = sensorProfile.getParam("DEBUG_BLE_DATA_PATH")
 ```
 
-If the key is not supported, the result starts with `"Error"`.
+If the key is not supported or the value is invalid, `getParam` / `setParam` raise `IOError` (its message starts with `"Error: ..."`).
 
 ### Controller getParam / setParam
 
@@ -654,7 +705,7 @@ result = SensorControllerInstance.setParam("BLE_TRACE_ENABLED", "True")
 result = SensorControllerInstance.setParam("CMD_TIMEOUT_MS", "15000")
 ```
 
-Unknown keys answer `"Error: Not supported"`; an invalid value answers `"Error: invalid value: <v>"`.
+Unknown keys raise `IOError("Error: Not supported")`; an invalid value raises `IOError("Error: invalid value: <v>")`.
 
 ## Bin file recording and replay
 
@@ -662,20 +713,26 @@ On every successful connect, the SDK records the raw BLE packets of the session 
 
 ### Get bin file info
 
-Use `def getBinFileInfo(self, file_path: str) -> Optional[dict]` to read the config record of a bin file:
+Use `def getBinFileInfo(self, file_path: str) -> Optional[BinFileInfo]` to read the config record of a bin file:
 
 ```python
 info = SensorControllerInstance.getBinFileInfo("path/to/session.bin")
-# Returns a dict:
-#   device_mac, device_name, chip_type, is_universal_stream, feature_map,
-#   device_info, sensor_datas (per data-type parse config),
-#   replay_duration (recording seconds)
+# Returns a BinFileInfo object with attributes:
+#   Mac, DeviceName, DurationSec, Valid, DeviceInfo (a DeviceInfo object),
+#   ConfigVersion, ChipType, IsUniversalStream, IsNewEmg, IsContainQat6,
+#   PpgModel, FeatureMap, NotifyDataFlag,
+#   SensorDatas (list of BinSensorDataConfig objects), FirstDataTsMs,
+#   LastDataTsMs
+# Each BinSensorDataConfig has:
+#   SampleRate, K, ChannelMask, DataType, TypeIndex, ChannelCount,
+#   PackageIndexLength, ResolutionBits, ResolutionSigned, RawDataBias,
+#   PackageSampleCount, MinPackageSampleCount
 # Returns None if the file does not exist or has no config record.
 ```
 
 ### Replay a bin file
 
-Use `def replayBinFile(self, file_path: str, sensor: Optional[SensorProfile] = None, realtime: bool = True, timeout: Optional[float] = None) -> Optional[SensorProfile]` to replay a bin file through the normal parsing pipeline. Parsed results arrive via `onDataCallback` on the returned SensorProfile, same as live data.
+Use `def replayBinFile(self, file_path: str, sensor: Optional[SensorProfile] = None, realtime: bool = True, timeout: Optional[float] = None, block: bool = True, timeoutMs: int = 0) -> Optional[SensorProfile]` to replay a bin file through the normal parsing pipeline. Parsed results arrive via `onDataCallback` on the returned SensorProfile, same as live data.
 
 ```python
 # Simplest form: controller creates the profile from the bin config record
@@ -690,6 +747,8 @@ SensorControllerInstance.replayBinFile("path/to/session.bin", sensor, realtime=T
 - `sensor`: an existing SensorProfile to replay through. When `None`, the controller creates (or reuses) a profile from the bin config record; in that mode the profile is returned only after replay finishes, so register callbacks on an existing profile to receive data.
 - `realtime`: `True` replays at the recorded pace; `False` replays as fast as possible.
 - `timeout`: seconds to wait for completion. `None` auto-estimates from the bin duration. On timeout the call returns while replay may still be running in the background.
+- `block`: `True` (default) blocks until replay finishes; `False` returns the profile immediately while replay continues in the background (observe completion via `isDataTransfering` or `onDataTransferStateChange`).
+- `timeoutMs`: low-level replay timeout in milliseconds passed to the native SDK (0 = SDK default).
 - Replay is rejected while the target sensor's live device is linked (Connected/Ready) or already replaying.
 
 ### Pause / resume / stop replay
@@ -703,7 +762,7 @@ result = SensorControllerInstance.stopBinReplay(sensor)    # abort; the blocking
 
 ### Replay multiple bin files in sync (shared clock)
 
-Use `def multiReplayBinFile(self, file_paths: List[str], sensors: List[SensorProfile], realtime: bool = True, timeout: Optional[float] = None) -> List[Optional[SensorProfile]]` to replay several bin captures on one shared clock aligned by record timestamps, so concurrently recorded captures keep their original relative offsets (a device that started streaming later delivers its first data correspondingly later).
+Use `def multiReplayBinFile(self, file_paths: List[str], sensors: List[SensorProfile], realtime: bool = True, timeout: Optional[float] = None, block: bool = True, timeoutMs: int = 0) -> List[Optional[SensorProfile]]` to replay several bin captures on one shared clock aligned by record timestamps, so concurrently recorded captures keep their original relative offsets (a device that started streaming later delivers its first data correspondingly later).
 
 ```python
 sensors = [SensorControllerInstance.requireSensor(device1),
@@ -720,6 +779,8 @@ results = SensorControllerInstance.multiReplayBinFile(
 - `sensors`: required list aligned with `file_paths` (the target MAC is read from each profile); a length mismatch or a `None` entry raises `ValueError` — register callbacks on these profiles to receive data.
 - `realtime`: `True` replays on the aligned group clock; `False` replays every member as fast as possible (no alignment).
 - `timeout`: seconds to wait for the whole group. `None` auto-estimates from the group's duration.
+- `block`: `True` (default) blocks until all members finish; `False` returns the profile list immediately and replay continues in the background.
+- `timeoutMs`: low-level replay timeout in milliseconds passed to the native SDK (0 = SDK default).
 - `pauseBinReplay` / `resumeBinReplay` on any member pauses/resumes the **whole group** (alignment is preserved); `stopBinReplay` still works per device.
 - The call blocks until all members finish; run it on a background thread to keep the UI responsive.
 
@@ -796,7 +857,20 @@ sensor.log("User toggled filter 50Hz", "I")
 
 `level` accepts `"D"` / `"I"` / `"W"` / `"E"` (case-insensitive, default `"I"`); `"D"` follows the `setDebugEnabled` switch, the other levels are always emitted. Entries are tagged `[App]` in the log files.
 
+### Suspend notification
+
+Call `SensorControllerInstance.onSuspend()` when the application moves to the background; the SDK flushes its pending bin capture records and the log queue to disk.
+
+```python
+SensorControllerInstance.onSuspend()
+```
+
 ## Changelog
+
+### 1.5.0
+
+- Upgraded the bundled native SDK to C API version 26 (`sensor.capi_version()` now returns `26`).
+- Removed the `SensorAlgo` wrapper and the `sensor.sensor_algo` module; `from sensor import SensorAlgo` is no longer available.
 
 ### 1.4.6
 
